@@ -324,34 +324,38 @@ u32 getTokenCountRequiredForStackCount(TypecheckInfo *tc, u32 stack_count, u32 p
 		return tok_count;
 	}
 }
-void getLastNTypes(TypecheckInfo *tc, u32 n, u32 pos, TypeIdx *out_types) {
+u32 getLastNTypes(TypecheckInfo *tc, u32 n, u32 pos, TypeIdx *out_types, u32 *last_pos) {
 	u32 pushed = 0;
 	u32 deficit = 0;
+	u32 surplus = 0;
 	FOR_REVERSE(i, pos) {
+		if(last_pos) *last_pos = i;
 		Range out_range = tc->out_types_range.items[i];
 		Range in_range = tc->in_types_range.items[i];
 
 		if(out_range.end - out_range.start > deficit) {
-			u32 max_pushable = MIN(out_range.end - out_range.start - deficit, n-pushed);
+			u32 max_pushable = out_range.end - out_range.start - deficit;
 			FOR_REVERSE(j, max_pushable) {
 				assert(out_range.start + j < tc->out_types.len);
 				TypeIdx t = tc->out_types.items[out_range.start + j];
 				assert(t < tl.len);
-				out_types[pushed++] = t;
+				if(pushed < n) out_types[pushed++] = t;
+				else ++surplus;
 			}
-			if(pushed == n) break;
+			if(pushed >= n) break;
 			deficit = 0;
 		} else {
 			deficit -= out_range.end - out_range.start;
 		}
 		deficit += in_range.end - in_range.start;
 	}
-	assert(pushed == n);
+	assert(pushed >= n);
 	for(u32 i = 0; i < n/2; ++i) {
 		TypeIdx tmp = out_types[i];
 		out_types[i] = out_types[n-i-1];
 		out_types[n-i-1] = tmp;
 	}
+	return surplus;
 }
 
 #define PUSH(x) do { \
@@ -465,7 +469,7 @@ void evalSingleToken(Context *ctx, u32 pc) {
 			logQuit();
 		case TokDrop: {
 			TypeIdx last_types[1];
-			getLastNTypes(&ctx->tc, 1, pc, last_types);
+			getLastNTypes(&ctx->tc, 1, pc, last_types, NULL);
 			u32 drop_size = getTypeSize(last_types[0]);
 			ctx->stack -= drop_size;
 			assert(ctx->stack >= ctx->stack_bot);
@@ -477,7 +481,7 @@ void evalSingleToken(Context *ctx, u32 pc) {
 			POP(ptr);
 			assert(idx < len);
 			TypeIdx last_types[3];
-			getLastNTypes(&ctx->tc, 3, pc, last_types);
+			getLastNTypes(&ctx->tc, 3, pc, last_types, NULL);
 			Type array_type = tl.items[last_types[0]];
 			assert(array_type.tag == TypePointer);
 			TypeIdx elem_tidx = array_type.Pointer;
@@ -605,7 +609,7 @@ void typecheck(Context *ctx) {
 			case TokIndex: {
 				assert(ctx->tc.out_types.len >= 2);
 				TypeIdx last_types[3];
-				getLastNTypes(&ctx->tc, 3, i, last_types);
+				getLastNTypes(&ctx->tc, 3, i, last_types, NULL);
 				assert(last_types[2] == TypeU32); // index
 				assert(last_types[1] == TypeU32); // size for bounds checking
 				if(!isPointer(last_types[0])) {
@@ -627,7 +631,7 @@ void typecheck(Context *ctx) {
 				// TODO: init outside of loop, reset here
 				Allocator tmp = initArena();
 				TypeIdx *last_types = allocT(tmp, TypeIdx, c.count);
-				getLastNTypes(&ctx->tc, c.count, i, last_types);
+				getLastNTypes(&ctx->tc, c.count, i, last_types, NULL);
 				if(c.count <= 0) {
 					logToken(LogError, tok, "Can not infer type of empty array");
 					logQuit();
@@ -646,11 +650,11 @@ void typecheck(Context *ctx) {
 			} break;
 			case TokDecl: {
 				TypeIdx last_types[2];
-				getLastNTypes(&ctx->ct_tc, 2, i, last_types);
+				getLastNTypes(&ctx->ct_tc, 2, i, last_types, NULL);
 				assert(last_types[1] == TypeType);
 				assert(last_types[0] == TypeSymbol);
 				TypeIdx t; POP(t);
-				getLastNTypes(&ctx->tc, 1, i, last_types);
+				getLastNTypes(&ctx->tc, 1, i, last_types, NULL);
 				assert(last_types[0] == t);
 				u32 len; POP(len);
 				char *ptr; POP(ptr);
@@ -659,7 +663,7 @@ void typecheck(Context *ctx) {
 			} break;
 			case TokTypeAnnotation:
 				TypeIdx last_types[1];
-				getLastNTypes(&ctx->tc, 1, i, last_types);
+				getLastNTypes(&ctx->tc, 1, i, last_types, NULL);
 				assert(last_types[0] == TypeType);
 				i32 token_count = getTokenCountRequiredForStackCount(&ctx->tc, 1, i);
 				assert(token_count == 1);
@@ -692,12 +696,12 @@ void typecheck(Context *ctx) {
 			break;
 			case TokPrintI32: {
 				TypeIdx last_types[1];
-				getLastNTypes(&ctx->tc, 1, i, last_types);
+				getLastNTypes(&ctx->tc, 1, i, last_types, NULL);
 				assert(last_types[0] == TypeI32);
 			} break;
 			case TokPrint: {
 				TypeIdx last_types[2];
-				getLastNTypes(&ctx->tc, 2, i, last_types);
+				getLastNTypes(&ctx->tc, 2, i, last_types, NULL);
 				assert(isPointer(last_types[0]));
 				assert(last_types[1] == TypeU32);
 			} break;
