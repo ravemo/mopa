@@ -305,24 +305,21 @@ TypeIdx functionOf(TypeIdxArray arg_types, TypeIdxArray in_types, TypeIdxArray o
 }
 
 
-u32 getTokenCountRequiredForStackCount(TypecheckInfo *tc, u32 stack_count, u32 pos) {
-	if(stack_count > 1) {
-		todo();
-	} else {
-		// first index on the pushed types that corresponds to the first stack item
-		// we want to find
-		usize first_idx = tc->out_types.len - stack_count;
-		usize tok_count = 0;
-		FOR_REVERSE(j, pos) {
-			Range r = tc->out_types_range.items[j];
-			if(first_idx < r.start || r.end <= first_idx) continue;
-			tok_count = pos - j;
-			break;
-		}
+u32 getRangeCount(Range r) {
+	return r.end - r.start;
+}
 
-		assert(tok_count != 0);
-		return tok_count;
+u32 getTokenCountRequiredForStackCount(TypecheckInfo *tc, u32 stack_count, u32 pos) {
+	u32 needs_evaluation = stack_count;
+	u32 i;
+	for(i = pos-1; i < pos && needs_evaluation > 0; --i) {
+		u32 arg_count = getRangeCount(tc->arg_types_range.items[i]);
+		u32 out_count = getRangeCount(tc->out_types_range.items[i]);
+		u32 in_count = getRangeCount(tc->in_types_range.items[i]);
+		needs_evaluation -= MIN(out_count, needs_evaluation);
+		needs_evaluation += in_count + arg_count;
 	}
+	return pos-i;
 }
 u32 getLastNTypes(TypecheckInfo *tc, u32 n, u32 pos, TypeIdx *out_types, u32 *last_pos) {
 	u32 pushed = 0;
