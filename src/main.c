@@ -266,6 +266,19 @@ typedef struct {
 } Type;
 typedef Array(Type) TypeArray;
 
+typedef struct {
+	Allocator gpa;
+	Program p;
+	StringView code;
+	u32 pos; // position in the code
+	TypecheckInfo tc;
+	RangeArray compile_segments;
+	u8 *stack_bot;
+	u8 *stack;
+	TypecheckInfo ct_tc;
+
+	Array(u32) open_brace_pos;
+} Context;
 TypeArray tl = {0};
 
 TypeIdx pointerOf(TypeIdx t) {
@@ -290,20 +303,6 @@ TypeIdx functionOf(TypeIdxArray arg_types, TypeIdxArray in_types, TypeIdxArray o
 	return tl.len-1;
 }
 
-
-typedef struct {
-	Allocator gpa;
-	Program p;
-	StringView code;
-	u32 pos; // position in the code
-	TypecheckInfo tc;
-	RangeArray compile_segments;
-	u8 *stack_bot;
-	u8 *stack;
-	TypecheckInfo ct_tc;
-
-	Array(u32) open_brace_pos;
-} Context;
 
 u32 getTokenCountRequiredForStackCount(Context *ctx, u32 stack_count, u32 pos) {
 	if(stack_count > 1) {
@@ -457,7 +456,8 @@ char* getTypeString(TypeIdx tidx) {
 	} unreachable();
 }
 
-void evalSingleToken(Context *ctx, Token tok, u32 pc) {
+void evalSingleToken(Context *ctx, u32 pc) {
+	Token tok = ctx->p.items[pc];
 	switch(tok.kind) {
 		default:
 			printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
@@ -583,7 +583,7 @@ void evalTopNTokens(Context *ctx, u32 tok_count, u32 pc) {
 	u32 out_count = token_out_count[ctx->p.items[pc].kind];
 	u32 param_count = token_param_count[ctx->p.items[pc].kind];
 	if(in_count != 0 || out_count != 1 || param_count != 0) todo();
-	evalSingleToken(ctx, ctx->p.items[pc], pc);
+	evalSingleToken(ctx, pc);
 }
 
 bool isPointer(TypeIdx tidx) {
@@ -893,7 +893,7 @@ int main(int argc, char** argv) {
 	append(&compile_segments, ctx.gpa, (Range){0, ctx.p.len});
 	typecheck(&ctx);
 	for(usize i = 0; i < ctx.p.len; ++i)
-		evalSingleToken(&ctx, ctx.p.items[i], i);
+		evalSingleToken(&ctx, i);
 	//compile(p, code, tc, compile_segments);
 	//RangeArray removed_segments = {0};
 	//while(true) {
