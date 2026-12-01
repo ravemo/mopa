@@ -24,6 +24,7 @@ CREATE_TABLE_TOKENS(
 	decl,              "let",        "\0", Tok\p0,   0, 2, 0,
 	extern,            "\0",         "\0", Tok\p0,   0, 4, 0,
 	type annotation,   ":",          "\0", Tok\p0,   0, 1, 0,
+	struct,            "struct",     "\0", Tok\p0,   0, 2, 0, // at least 2, but can be arbitrarily many since we will a static array
 
 	// builtin types
 	// Should this really be here?
@@ -226,8 +227,10 @@ typedef enum {
 	TypeSymbol,
 	// After this we have composite types, so tl[idx] does not necessarily give a type of the same tag
 
+	TypeTypeConstructor, // hack to be able to construct types at runtime
 	TypePointer,
 	TypeFunction,
+	TypeStruct,
 } TypeIdx;
 
 typedef Array(TypeIdx) TypeIdxArray;
@@ -259,10 +262,18 @@ typedef struct {
 } FnSignature;
 
 typedef struct {
+	TypeIdx *fields;
+	u32 field_count;
+} Struct;
+
+typedef struct {
 	TypeIdx tag;
 	union {
 		TypeIdx Pointer;
 		FnSignature Function;
+		Struct Struct;
+		// TODO: Make this also support constructor for non-struct types like Functions, Unions or maybe integers.
+		u32 TypeConstructor;
 	};
 } Type;
 typedef Array(Type) TypeArray;
@@ -301,6 +312,31 @@ TypeIdx functionOf(TypeIdxArray arg_types, TypeIdxArray in_types, TypeIdxArray o
 		return i;
 	}
 	append(&tl, leak, (Type){TypeFunction, .Function = (FnSignature){.arg_types = arg_types, .in_types = in_types, .out_types = out_types}});
+	return tl.len-1;
+}
+TypeIdx structOf(Context *ctx, TypeIdx* fields, u32 field_count) {
+	for(usize i = 0; i < tl.len; ++i) {
+		if(tl.items[i].tag != TypeStruct) continue;
+		Struct ti = tl.items[i].Struct;
+		if(ti.field_count != field_count) continue;
+		for(u32 j = 0; j < field_count; ++j)
+			if(ti.fields[j] != fields[j]) continue;
+		return i;
+	}
+	append(&tl, leak, (Type){TypeStruct, .Struct = (Struct){
+		.field_count = field_count,
+		.fields = dupe(ctx->gpa, sizeof(*fields)*field_count, fields),
+	}});
+	return tl.len-1;
+}
+TypeIdx constructorOf(u32 field_count) {
+	for(usize i = 0; i < tl.len; ++i) {
+		if(tl.items[i].tag != TypeTypeConstructor) continue;
+		u32 field_count_i = tl.items[i].TypeConstructor;
+		if(field_count_i != field_count) continue;
+		return i;
+	}
+	append(&tl, leak, (Type){TypeTypeConstructor, .TypeConstructor = field_count});
 	return tl.len-1;
 }
 
@@ -455,6 +491,8 @@ char* getTypeString(TypeIdx tidx) {
 		case TypeSymbol: return "symbol"; break;
 		case TypePointer: return tprint("pointer to %s", getTypeString(t.Pointer)); break;
 		case TypeFunction: return "function TODO"; break;
+		case TypeStruct: return tprint("struct TODO"); break;
+		case TypeTypeConstructor: return tprint("type constructor(%d)", t.TypeConstructor); break;
 	} unreachable();
 }
 
@@ -576,6 +614,46 @@ void evalSingleToken(Context *ctx, u32 pc) {
 	}
 }
 
+// evaluates the minimal number of tokens so that at least n elements are pushed into the stack
+u32 evalNTypes(Context *ctx, u32 n, u32 pos, TypeIdxArray *out_types) {
+	// BLOCK: Fix this, this is wrong. Returning 1 more than it should
+	u32 deficit = 0;
+	u32 last_pos = pos;
+	u32 out_starting_len = out_types->len;
+	printf("--\n");
+	FOR_REVERSE(i, pos) {
+		last_pos = i;
+		Range out_range = ctx->tc.out_types_range.items[i];
+		Range in_range = ctx->tc.in_types_range.items[i];
+
+		if(out_range.end - out_range.start > deficit) {
+			u32 max_pushable = out_range.end - out_range.start - deficit;
+			FOR_REVERSE(j, max_pushable) {
+				assert(out_range.start + j < ctx->tc.out_types.len);
+				TypeIdx t = ctx->tc.out_types.items[out_range.start + j];
+				assert(t < tl.len);
+				printf("Appending '%s'. %ld: [%d, %d)\n", getTypeString(t), i, out_range.start, out_range.end);
+				append(out_types, ctx->gpa, t);
+			}
+			if(out_types->len - out_starting_len >= n) break;
+			deficit = 0;
+		} else {
+			deficit -= out_range.end - out_range.start;
+		}
+		deficit += in_range.end - in_range.start;
+	}
+	printf("---\n");
+	for(u32 i = 0; i < (out_types->len - out_starting_len)/2; ++i) {
+		TypeIdx *a = &out_types->items[out_starting_len + i];
+		TypeIdx *b = &out_types->items[out_types->len - i - 1];
+		TypeIdx tmp = *a;
+		*a = *b;
+		*b = tmp;
+	}
+	for(u32 i = last_pos; i < pos; ++i) evalSingleToken(ctx, i);
+	return pos - last_pos;
+}
+
 void evalTopNTokens(Context *ctx, u32 tok_count, u32 pc) {
 	for(usize i = pc - tok_count + 1; i <= pc; ++i)
 		evalSingleToken(ctx, i);
@@ -584,6 +662,11 @@ void evalTopNTokens(Context *ctx, u32 tok_count, u32 pc) {
 bool isPointer(TypeIdx tidx) {
 	assert(tidx < tl.len);
 	return tl.items[tidx].tag == TypePointer;
+}
+
+bool coercesTo(TypeIdx src, TypeIdx dst) {
+	if(dst == TypeType && tl.items[src].tag == TypeTypeConstructor) return true;
+	return src == dst;
 }
 
 void typecheck(Context *ctx) {
@@ -603,8 +686,26 @@ void typecheck(Context *ctx) {
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
 			break;
+			case TokStruct: {
+				TypeIdx last_types[100];
+				getLastNTypes(&ctx->ct_tc, 2, i, last_types, NULL);
+				TypeIdx type_pointer_t = pointerOf(TypeType);
+				assert(last_types[0] == type_pointer_t);
+				assert(last_types[1] == TypeU32);
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeU32);
+				append(&ctx->ct_tc.in_types, ctx->gpa, type_pointer_t);
+				u32 arr_len; POP(arr_len);
+				TypeIdx *arr_ptr; POP(arr_ptr);
+				(void)arr_ptr; // we won't use it
+
+				assert(arr_len <= 100);
+				for(u32 j = 0; j < arr_len; ++j)
+					append(&ctx->tc.in_types, ctx->gpa, last_types[j]);
+
+				TypeIdx constructor_t = constructorOf(arr_len);
+				append(&ctx->tc.out_types, ctx->gpa, constructor_t);
+			} break;
 			case TokIndex: {
-				assert(ctx->tc.out_types.len >= 2);
 				TypeIdx last_types[3];
 				getLastNTypes(&ctx->tc, 3, i, last_types, NULL);
 				assert(last_types[2] == TypeU32); // index
@@ -625,11 +726,12 @@ void typecheck(Context *ctx) {
 				u32 open_pos = pop(&ctx->open_brace_pos);
 				// TODO: Is it really correct to allow for tokens inside an array to consume elements produced outside of it?
 				TypeCount c = getTypeCount(&ctx->tc, open_pos, i);
-				// TODO: init outside of loop, reset here
+				// BLOCK: init outside of loop, reset here
 				Allocator tmp = initArena();
 				TypeIdx *last_types = allocT(tmp, TypeIdx, c.count);
 				getLastNTypes(&ctx->tc, c.count, i, last_types, NULL);
 				if(c.count <= 0) {
+					// TODO: Peek top type to use in case of empty array
 					logToken(LogError, tok, "Can not infer type of empty array");
 					logQuit();
 				}
@@ -642,8 +744,14 @@ void typecheck(Context *ctx) {
 					}
 				}
 				deinitArena(tmp);
-				append(&ctx->tc.out_types, ctx->gpa, pointerOf(first_type));
-				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
+				for(u32 j = 0; j < c.count; ++j) {
+					append(&ctx->tc.in_types, ctx->gpa, first_type);
+					append(&ctx->tc.out_types, ctx->gpa, first_type);
+				}
+				append(&ctx->ct_tc.out_types, ctx->gpa, pointerOf(first_type));
+				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
+				u8 *ptr = ctx->stack - sizeof(TypeIdx)*c.count; PUSH(ptr);
+				u32 len = c.count; PUSH(len);
 			} break;
 			case TokDecl: {
 				TypeIdx last_types[2];
@@ -652,21 +760,17 @@ void typecheck(Context *ctx) {
 				assert(last_types[0] == TypeSymbol);
 				TypeIdx t; POP(t);
 				getLastNTypes(&ctx->tc, 1, i, last_types, NULL);
-				assert(last_types[0] == t);
+				assert(coercesTo(last_types[0], t));
 				u32 len; POP(len);
 				char *ptr; POP(ptr);
 				ctx->p.items[i].kind = TokNop;
 				printf("Declaring new variable: %.*s\n", len, ptr);
 			} break;
 			case TokTypeAnnotation:
-				TypeIdx last_types[1];
-				getLastNTypes(&ctx->tc, 1, i, last_types, NULL);
-				assert(last_types[0] == TypeType);
-				i32 token_count = getTokenCountRequiredForStackCount(&ctx->tc, 1, i);
-				assert(token_count == 1);
-				evalTopNTokens(ctx, token_count, i-1);
-				append(&ctx->ct_tc.out_types, ctx->gpa, last_types[0]);
+				u32 token_count = evalNTypes(ctx, 1, i, &ctx->ct_tc.out_types);
+				printf("i = %ld, token_count = %d\n", i, token_count);
 				for(usize j = i-token_count; j <= i; ++j) {
+					printf("j = %ld\n", j);
 					// TODO: It would be possible to remove some types from tc.out_types itself
 					ctx->tc.out_types_range.items[j].end = ctx->tc.out_types_range.items[j].start;
 					ctx->tc.in_types_range.items[j].end = ctx->tc.in_types_range.items[j].start;
