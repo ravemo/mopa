@@ -492,11 +492,11 @@ void evalSingleToken(Context *ctx, u32 pc) {
 			ctx->stack += elem_size;
 		} break;
 
-		case TokOpenBrace:
-			append(&ctx->open_brace_pos, ctx->gpa, pc);
-		break;
+		case TokOpenBrace: break;
 		case TokCloseBrace:
-			u32 open_pos = pop(&ctx->open_brace_pos);
+			u32 open_pos;
+			for(open_pos = pc-1; open_pos < pc; --open_pos)
+				if(ctx->p.items[open_pos].kind == TokOpenBrace) break;
 			TypeCount c = getTypeCount(&ctx->tc, open_pos, pc);
 			u8* ptr = ctx->stack - c.size;
 			PUSH(ptr);
