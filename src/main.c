@@ -121,6 +121,7 @@ Program lexAndParse(Allocator gpa, StringView code) {
 	Program p = {0};
 
 	for(u32 i = 0; i < code.len; ++i) {
+		if(isspace(code.ptr[i])) continue;
 		u32 end;
 		Token tok = {.pos = i};
 		switch(code.ptr[i]) {
@@ -142,6 +143,25 @@ Program lexAndParse(Allocator gpa, StringView code) {
 						end = j;
 						break;
 					}
+				}
+				goto skip_token_append;
+			} else if(code.ptr[i] == '/' && i < code.len-1 && code.ptr[i+1] == '*') {
+				i32 nested_comment_count = 0;
+				end = code.len;
+				for(usize j = i+1; j < end-1; ++j) {
+					if(code.ptr[j] == '/' && code.ptr[j+1] == '*')
+						++nested_comment_count;
+					if(code.ptr[j] == '*' && code.ptr[j+1] == '/')
+						--nested_comment_count;
+					if(nested_comment_count < 0) {
+						end = j+2;
+						break;
+					}
+				}
+				if(end == code.len) {
+					// TODO: Use logCharRange or something when you create it for logToken
+					logChar(LogError, i, 0, i+1, "Block comment is never closed.");
+					logQuit();
 				}
 				goto skip_token_append;
 			} else {
