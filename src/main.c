@@ -573,17 +573,8 @@ void evalSingleToken(Context *ctx, u32 pc) {
 }
 
 void evalTopNTokens(Context *ctx, u32 tok_count, u32 pc) {
-	if(tok_count > 1) {
-		assert(false); // todo
-		for(usize i = pc - tok_count; i < pc; ++i)
-			evalTopNTokens(ctx, 1, i);
-		return;
-	}
-	u32 in_count = token_in_count[ctx->p.items[pc].kind];
-	u32 out_count = token_out_count[ctx->p.items[pc].kind];
-	u32 param_count = token_param_count[ctx->p.items[pc].kind];
-	if(in_count != 0 || out_count != 1 || param_count != 0) todo();
-	evalSingleToken(ctx, pc);
+	for(usize i = pc - tok_count + 1; i <= pc; ++i)
+		evalSingleToken(ctx, i);
 }
 
 bool isPointer(TypeIdx tidx) {
