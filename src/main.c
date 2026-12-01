@@ -37,6 +37,7 @@ CREATE_TABLE_TOKENS(
 	u64,     "\0", "\0", Tok\p0, 0, 0, 1,
 	f32,     "\0", "\0", Tok\p0, 0, 0, 1,
 	f64,     "\0", "\0", Tok\p0, 0, 0, 1,
+	type,    "\0", "\0", Tok\p0, 0, 0, 1,
 
 	// builtin functions
 	// Should this really be here?
@@ -493,7 +494,6 @@ void evalSingleToken(Context *ctx, u32 pc) {
 		case TokOpenBrace:
 			append(&ctx->open_brace_pos, ctx->gpa, pc);
 		break;
-		case TokNop: break;
 		case TokCloseBrace:
 			u32 open_pos = pop(&ctx->open_brace_pos);
 			TypeCount c = getTypeCount(&ctx->tc, open_pos, pc);
@@ -519,6 +519,7 @@ void evalSingleToken(Context *ctx, u32 pc) {
 				case TypeI32: PUSH_CASTED(i32); break;
 				case TypeI64: PUSH_CASTED(i64); break;
 				case TypeU8: PUSH_CASTED(u8); break;
+				case TypeType:
 				case TypeU32: PUSH_CASTED(u32); break;
 				case TypeU64: PUSH_CASTED(u64); break;
 				case TypeF32: PUSH_CASTED(f32); break;
@@ -557,6 +558,7 @@ void evalSingleToken(Context *ctx, u32 pc) {
 			printf("%.*s", len, ptr);
 			PUSH(ptr); PUSH(len);
 		} break;
+		case TokNop: break;
 		case TokVoid: break;
 #define TYPE_CASE(suffix) case Tok##suffix: { TypeIdx t = Type##suffix; PUSH(t); } break
 		TYPE_CASE(Bool);
@@ -568,6 +570,7 @@ void evalSingleToken(Context *ctx, u32 pc) {
 		TYPE_CASE(U64);
 		TYPE_CASE(F32);
 		TYPE_CASE(F64);
+		TYPE_CASE(Type);
 #undef TYPE_CASE
 	}
 }
@@ -592,6 +595,8 @@ void typecheck(Context *ctx) {
 		u32 last_ct_arg_len = ctx->ct_tc.arg_types.len;
 		u32 last_ct_in_len = ctx->ct_tc.in_types.len;
 		u32 last_ct_out_len = ctx->ct_tc.out_types.len;
+		// TODO: Create function for appending in_type while checking that the last
+		// types correspond to what was added
 		switch(tok.kind) {
 			default:
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
@@ -661,7 +666,13 @@ void typecheck(Context *ctx) {
 				evalTopNTokens(ctx, token_count, i-1);
 				append(&ctx->ct_tc.out_types, ctx->gpa, last_types[0]);
 				for(usize j = i-token_count; j <= i; ++j) {
+					// TODO: It would be possible to remove some types from tc.out_types itself
 					ctx->tc.out_types_range.items[j].end = ctx->tc.out_types_range.items[j].start;
+					ctx->tc.in_types_range.items[j].end = ctx->tc.in_types_range.items[j].start;
+					ctx->tc.arg_types_range.items[j].end = ctx->tc.arg_types_range.items[j].start;
+					ctx->ct_tc.out_types_range.items[j].end = ctx->ct_tc.out_types_range.items[j].start;
+					ctx->ct_tc.in_types_range.items[j].end = ctx->ct_tc.in_types_range.items[j].start;
+					ctx->ct_tc.arg_types_range.items[j].end = ctx->ct_tc.arg_types_range.items[j].start;
 					ctx->p.items[j].kind = TokNop;
 				}
 			break;
@@ -701,6 +712,7 @@ void typecheck(Context *ctx) {
 			case TokU64:
 			case TokF32:
 			case TokF64:
+			case TokType:
 				append(&ctx->tc.out_types, ctx->gpa, TypeType);
 			break;
 		};
