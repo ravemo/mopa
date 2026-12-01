@@ -305,25 +305,10 @@ TypeIdx functionOf(TypeIdxArray arg_types, TypeIdxArray in_types, TypeIdxArray o
 }
 
 
-u32 getTokenCountRequiredForStackCount(TypecheckInfo *tc, u32 stack_count, u32 pos) {
-	if(stack_count > 1) {
-		todo();
-	} else {
-		// first index on the pushed types that corresponds to the first stack item
-		// we want to find
-		usize first_idx = tc->out_types.len - stack_count;
-		usize tok_count = 0;
-		FOR_REVERSE(j, pos) {
-			Range r = tc->out_types_range.items[j];
-			if(first_idx < r.start || r.end <= first_idx) continue;
-			tok_count = pos - j;
-			break;
-		}
-
-		assert(tok_count != 0);
-		return tok_count;
-	}
+u32 getRangeCount(Range r) {
+	return r.end - r.start;
 }
+
 u32 getLastNTypes(TypecheckInfo *tc, u32 n, u32 pos, TypeIdx *out_types, u32 *last_pos) {
 	u32 pushed = 0;
 	u32 deficit = 0;
@@ -579,6 +564,43 @@ void evalSingleToken(Context *ctx, u32 pc) {
 	}
 }
 
+// evaluates the minimal number of tokens so that at least n elements are pushed into the stack
+u32 evalNTypes(Context *ctx, u32 n, u32 pos, TypeIdxArray *out_types) {
+	// BLOCK: Fix this, this is wrong. Returning 1 more than it should
+	u32 deficit = 0;
+	u32 last_pos = pos;
+	u32 out_starting_len = out_types->len;
+	FOR_REVERSE(i, pos) {
+		last_pos = i;
+		Range out_range = ctx->tc.out_types_range.items[i];
+		Range in_range = ctx->tc.in_types_range.items[i];
+
+		if(out_range.end - out_range.start > deficit) {
+			u32 max_pushable = out_range.end - out_range.start - deficit;
+			FOR_REVERSE(j, max_pushable) {
+				assert(out_range.start + j < ctx->tc.out_types.len);
+				TypeIdx t = ctx->tc.out_types.items[out_range.start + j];
+				assert(t < tl.len);
+				append(out_types, ctx->gpa, t);
+			}
+			if(out_types->len - out_starting_len >= n) break;
+			deficit = 0;
+		} else {
+			deficit -= out_range.end - out_range.start;
+		}
+		deficit += in_range.end - in_range.start;
+	}
+	for(u32 i = 0; i < (out_types->len - out_starting_len)/2; ++i) {
+		TypeIdx *a = &out_types->items[out_starting_len + i];
+		TypeIdx *b = &out_types->items[out_types->len - i - 1];
+		TypeIdx tmp = *a;
+		*a = *b;
+		*b = tmp;
+	}
+	for(u32 i = last_pos; i < pos; ++i) evalSingleToken(ctx, i);
+	return pos - last_pos;
+}
+
 void evalTopNTokens(Context *ctx, u32 tok_count, u32 pc) {
 	for(usize i = pc - tok_count + 1; i <= pc; ++i)
 		evalSingleToken(ctx, i);
@@ -662,13 +684,7 @@ void typecheck(Context *ctx) {
 				printf("Declaring new variable: %.*s\n", len, ptr);
 			} break;
 			case TokTypeAnnotation:
-				TypeIdx last_types[1];
-				getLastNTypes(&ctx->tc, 1, i, last_types, NULL);
-				assert(last_types[0] == TypeType);
-				i32 token_count = getTokenCountRequiredForStackCount(&ctx->tc, 1, i);
-				assert(token_count == 1);
-				evalTopNTokens(ctx, token_count, i-1);
-				append(&ctx->ct_tc.out_types, ctx->gpa, last_types[0]);
+				u32 token_count = evalNTypes(ctx, 1, i, &ctx->ct_tc.out_types);
 				for(usize j = i-token_count; j <= i; ++j) {
 					// TODO: It would be possible to remove some types from tc.out_types itself
 					ctx->tc.out_types_range.items[j].end = ctx->tc.out_types_range.items[j].start;
