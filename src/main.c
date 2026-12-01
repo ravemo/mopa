@@ -208,8 +208,27 @@ typedef struct {
 } Range;
 typedef Array(Range) RangeArray;
 
+typedef enum {
+	// TODO: #type_table, #tl_duplicate_code: These base types will be used for pushing into
+	// tl. To avoid duplicate code, put this into a table and use x-macros
+	TypeNone,
+	TypeType,
+	TypeBool,
+	TypeI8,
+	TypeI32,
+	TypeI64,
+	TypeU8,
+	TypeU32,
+	TypeU64,
+	TypeF32,
+	TypeF64,
+	TypeSymbol,
+	// After this we have composite types, so tl[idx] does not necessarily give a type of the same tag
 
-typedef u32 TypeIdx;
+	TypePointer,
+	TypeFunction,
+} TypeIdx;
+
 typedef Array(TypeIdx) TypeIdxArray;
 
 typedef struct {
@@ -239,25 +258,7 @@ typedef struct {
 } FnSignature;
 
 typedef struct {
-	enum {
-		// TODO: #type_table, #tl_duplicate_code: These base types will be used for pushing into
-		// tl. To avoid duplicate code, put this into a table and use x-macros
-		TypeNone,
-		TypeType,
-		TypeBool,
-		TypeI8,
-		TypeI32,
-		TypeI64,
-		TypeU8,
-		TypeU32,
-		TypeU64,
-		TypeF32,
-		TypeF64,
-		TypeSymbol,
-		// composite types below:
-		TypePointer,
-		TypeFunction,
-	} tag;
+	TypeIdx tag;
 	union {
 		TypeIdx Pointer;
 		FnSignature Function;
