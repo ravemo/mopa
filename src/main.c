@@ -305,16 +305,16 @@ TypeIdx functionOf(TypeIdxArray arg_types, TypeIdxArray in_types, TypeIdxArray o
 }
 
 
-u32 getTokenCountRequiredForStackCount(Context *ctx, u32 stack_count, u32 pos) {
+u32 getTokenCountRequiredForStackCount(TypecheckInfo *tc, u32 stack_count, u32 pos) {
 	if(stack_count > 1) {
 		todo();
 	} else {
 		// first index on the pushed types that corresponds to the first stack item
 		// we want to find
-		usize first_idx = ctx->tc.out_types.len - stack_count;
+		usize first_idx = tc->out_types.len - stack_count;
 		usize tok_count = 0;
 		FOR_REVERSE(j, pos) {
-			Range r = ctx->tc.out_types_range.items[j];
+			Range r = tc->out_types_range.items[j];
 			if(first_idx < r.start || r.end <= first_idx) continue;
 			tok_count = pos - j;
 			break;
@@ -661,7 +661,7 @@ void typecheck(Context *ctx) {
 				TypeIdx last_types[1];
 				getLastNTypes(&ctx->tc, 1, i, last_types);
 				assert(last_types[0] == TypeType);
-				i32 token_count = getTokenCountRequiredForStackCount(ctx, 1, i);
+				i32 token_count = getTokenCountRequiredForStackCount(&ctx->tc, 1, i);
 				assert(token_count == 1);
 				evalTopNTokens(ctx, token_count, i-1);
 				append(&ctx->ct_tc.out_types, ctx->gpa, last_types[0]);
