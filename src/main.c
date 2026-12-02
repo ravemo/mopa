@@ -11,6 +11,8 @@
 }
 #define todo() _todo(__FILE__, __LINE__)
 
+// TODO: Is param_count, in_count and out_count really needed?
+// Specially param_count.
 CREATE_TABLE_TOKENS(
 	-,          const char*,  const char*, enum,      u32,         u32,      u32,
 	-,               string,         desc, TokenKind, param_count, in_count, out_count,
@@ -40,12 +42,14 @@ CREATE_TABLE_TOKENS(
 	type,    "\0", "\0", Tok\p0, 0, 0, 1,
 
 	// builtin functions
+	print stack,       "\s0",        "\0", Tok\p0,    1, 0, 0,
 	// Should this really be here?
-	print,             "\0",         "\0", Tok\p0,    1, 0, 0,
+	print,             "\s0",        "\0", Tok\p0,    1, 0, 0,
 	// TODO: Remove this
 	print i32,         "\s0",        "\0", Tok\p0,    1, 0, 0,
-	push,              "\0",         "\0", Tok\p0,    1, 1, 0,
-	drop,              "\0",         "\0", Tok\p0,    0, 1, 0,
+	push,              "\s0",        "\0", Tok\p0,    1, 1, 0,
+	drop,              "\s0",        "\0", Tok\p0,    0, 1, 0,
+	dupn,              "\s0",        "\0", Tok\p0,    1, 0, 0, // out depends on comptime constant
 
 	// logic and arithmetic operators
 	and,               "\0",         "\0", Tok\p0,    1, 1, 1,
@@ -268,6 +272,11 @@ typedef struct {
 typedef Array(Type) TypeArray;
 
 typedef struct {
+	u8 *ptr;
+	u32 len;
+	u32 next_token;
+} ComptimeDatum;
+typedef struct {
 	Allocator gpa;
 	Program p;
 	StringView code;
@@ -279,6 +288,7 @@ typedef struct {
 	TypecheckInfo ct_tc;
 
 	Array(u32) open_brace_pos;
+	Array(ComptimeDatum) comptime_data;
 } Context;
 TypeArray tl = {0};
 
@@ -452,6 +462,24 @@ void evalSingleToken(Context *ctx, u32 pc) {
 		default:
 			printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 			logQuit();
+		case TokPrintStack: {
+			for(isize i = 0; i < ctx->stack - ctx->stack_bot; ++i) {
+				printf("%02x", ctx->stack_bot[i]);
+				if(i%4 == 3) printf(" ");
+			}
+		} break;
+		case TokDupn: {
+			TypeIdx last_types[1];
+			getLastNTypes(&ctx->tc, 1, pc, last_types, NULL);
+			u32 type_size = getTypeSize(last_types[0]);
+			u32 dupe_count = getRangeCount(ctx->tc.out_types_range.items[pc]);
+			// PUSH with dynamic size
+			u8 *duped_ptr = ctx->stack - type_size;
+			for(u32 i = 0; i < dupe_count-1; ++i) {
+				memcpy(ctx->stack, duped_ptr, type_size);
+				ctx->stack += type_size;
+			}
+		} break;
 		case TokDrop: {
 			TypeIdx last_types[1];
 			getLastNTypes(&ctx->tc, 1, pc, last_types, NULL);
@@ -628,6 +656,23 @@ void typecheck(Context *ctx) {
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
 			break;
+			case TokPrintStack:
+			case TokNop:
+				break;
+			case TokDupn: {
+				TypeIdx last_types[1];
+				getLastNTypes(&ctx->ct_tc, 1, i, last_types, NULL);
+				assert(last_types[0] == TypeU32);
+				u32 dup_count; POP(dup_count);
+
+				getLastNTypes(&ctx->tc, 1, i, last_types, NULL);
+				TypeIdx cloned_type = last_types[0];
+
+				append(&ctx->tc.in_types, ctx->gpa, cloned_type);
+				for(u32 j = 0; j < dup_count; ++j) {
+					append(&ctx->tc.out_types, ctx->gpa, cloned_type);
+				}
+			} break;
 			case TokIndex: {
 				assert(ctx->tc.out_types.len >= 2);
 				TypeIdx last_types[3];
@@ -743,6 +788,7 @@ void typecheck(Context *ctx) {
 		append(&ctx->ct_tc.in_types_range, ctx->gpa, (Range){last_ct_in_len, ctx->ct_tc.in_types.len});
 		append(&ctx->ct_tc.out_types_range, ctx->gpa, (Range){last_ct_out_len, ctx->ct_tc.out_types.len});
 	}
+	ctx->stack_bot = ctx->stack; // TODO clear it properly
 }
 
 #define PUSH_STACK_PTR(x) do { \
