@@ -42,11 +42,13 @@ CREATE_TABLE_TOKENS(
 	type,    "\0", "\0", Tok\p0, 0, 0, 1,
 
 	// builtin functions
-	print stack,       "\s0",        "\0", Tok\p0,    1, 0, 0,
+	print stack,          "\s0",        "\0", Tok\p0,    1, 0, 0,
+	print comptime stack, "\s0",        "\0", Tok\p0,    1, 0, 0,
 	// Should this really be here?
 	print,             "\s0",        "\0", Tok\p0,    1, 0, 0,
 	// TODO: Remove this
 	print i32,         "\s0",        "\0", Tok\p0,    1, 0, 0,
+	swap,              "\s0",        "\0", Tok\p0,    0, 1, 1,
 	push,              "\s0",        "\0", Tok\p0,    1, 1, 0,
 	drop,              "\s0",        "\0", Tok\p0,    0, 1, 0,
 	dupn,              "\s0",        "\0", Tok\p0,    1, 0, 0, // out depends on comptime constant
@@ -462,12 +464,9 @@ void evalSingleToken(Context *ctx, u32 pc) {
 		default:
 			printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 			logQuit();
-		case TokPrintStack: {
-			for(isize i = 0; i < ctx->stack - ctx->stack_bot; ++i) {
-				printf("%02x", ctx->stack_bot[i]);
-				if(i%4 == 3) printf(" ");
-			}
-		} break;
+		case TokPrintStack:
+			printf("%s\n", printStack(ctx));
+		break;
 		case TokDupn: {
 			TypeIdx last_types[1];
 			getLastNTypes(&ctx->tc, 1, pc, last_types, NULL);
@@ -479,6 +478,18 @@ void evalSingleToken(Context *ctx, u32 pc) {
 				memcpy(ctx->stack, duped_ptr, type_size);
 				ctx->stack += type_size;
 			}
+		} break;
+		case TokSwap: {
+			TypeIdx last_types[2];
+			getLastNTypes(&ctx->tc, 2, pc, last_types, NULL);
+			u32 swap_size1 = getTypeSize(last_types[0]);
+			u32 swap_size2 = getTypeSize(last_types[1]);
+			usize bump_scope = pushBump();
+			u8 *tmp_mem = allocT(bump, u8, swap_size1 + swap_size2);
+			memcpy(tmp_mem, ctx->stack - swap_size1 - swap_size2, swap_size1 + swap_size2);
+			memcpy(ctx->stack - swap_size1 - swap_size2, tmp_mem + swap_size1, swap_size2);
+			memcpy(ctx->stack - swap_size2, tmp_mem, swap_size1);
+			popBump(bump_scope);
 		} break;
 		case TokDrop: {
 			TypeIdx last_types[1];
@@ -656,6 +667,9 @@ void typecheck(Context *ctx) {
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
 			break;
+			case TokPrintComptimeStack:
+				printf("%s\n", printStack(ctx));
+			break;
 			case TokPrintStack:
 			case TokNop:
 				break;
@@ -685,6 +699,14 @@ void typecheck(Context *ctx) {
 				}
 				append(&ctx->tc.out_types, ctx->gpa, tl.items[last_types[0]].Pointer);
 			} break;
+		case TokSwap: {
+			TypeIdx last_types[2];
+			getLastNTypes(&ctx->tc, 2, i, last_types, NULL);
+			append(&ctx->tc.in_types, ctx->gpa, last_types[0]);
+			append(&ctx->tc.in_types, ctx->gpa, last_types[1]);
+			append(&ctx->tc.out_types, ctx->gpa, last_types[1]);
+			append(&ctx->tc.out_types, ctx->gpa, last_types[0]);
+		} break;
 			case TokDrop: {
 				append(&ctx->tc.in_types, ctx->gpa, LAST(ctx->tc.out_types));
 			} break;
