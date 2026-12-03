@@ -135,52 +135,56 @@ Program lexAndParse(Allocator gpa, StringView code) {
 			default:
 				for(end = i+1; end < code.len; ++end)
 					if(isspace(code.ptr[end])) break;
-			if(isdigit(code.ptr[i])) {
-				for(usize j = i; j < end; ++j) {
-					if(!isdigit(code.ptr[i])) {
-						logChar(LogError, i, j, end, "Expected number token, found non-digit character."); 
+				if(isdigit(code.ptr[i])) {
+					bool is_hex = i+1 < end && code.ptr[i+1] == 'x';
+					for(usize j = i; j < end; ++j) {
+						if(!isdigit(code.ptr[j])) {
+							if(is_hex && j == i+1) continue;
+							if(is_hex && code.ptr[j] >= 'a' && code.ptr[j] <= 'f') continue;
+							logChar(LogError, i, j, end, "Expected number token, found non-digit character.");
+							logQuit();
+						}
+					}
+					tok.kind = TokNumber;
+				} else if(code.ptr[i] == '/' && i < code.len-1 && code.ptr[i+1] == '/') {
+					end = code.len-1;
+					for(usize j = i; j < end; ++j) {
+						if(code.ptr[j] == '\n') {
+							end = j;
+							break;
+						}
+					}
+					goto skip_token_append;
+				} else if(code.ptr[i] == '/' && i < code.len-1 && code.ptr[i+1] == '*') {
+					i32 nested_comment_count = 0;
+					end = code.len;
+					for(usize j = i+1; j < end-1; ++j) {
+						if(code.ptr[j] == '/' && code.ptr[j+1] == '*')
+							++nested_comment_count;
+						if(code.ptr[j] == '*' && code.ptr[j+1] == '/')
+							--nested_comment_count;
+						if(nested_comment_count < 0) {
+							end = j+2;
+							break;
+						}
+					}
+					if(end == code.len) {
+						// TODO: Use logCharRange or something when you create it for logToken
+						logChar(LogError, i, 0, i+1, "Block comment is never closed.");
 						logQuit();
 					}
-				}
-				tok.kind = TokNumber;
-			} else if(code.ptr[i] == '/' && i < code.len-1 && code.ptr[i+1] == '/') {
-				end = code.len-1;
-				for(usize j = i; j < end; ++j) {
-					if(code.ptr[j] == '\n') {
-						end = j;
-						break;
+					goto skip_token_append;
+				} else {
+					for(TokenKind j = 0; j < TOKENS_ROW_COUNT; ++j) {
+						if(!token_strings[j]) continue;
+						if(strlen(token_strings[j]) != end-i) continue;
+						if(strncmp(token_strings[j], code.ptr+i, end-i) == 0) {
+							tok.kind = j;
+							break;
+						}
 					}
 				}
-				goto skip_token_append;
-			} else if(code.ptr[i] == '/' && i < code.len-1 && code.ptr[i+1] == '*') {
-				i32 nested_comment_count = 0;
-				end = code.len;
-				for(usize j = i+1; j < end-1; ++j) {
-					if(code.ptr[j] == '/' && code.ptr[j+1] == '*')
-						++nested_comment_count;
-					if(code.ptr[j] == '*' && code.ptr[j+1] == '/')
-						--nested_comment_count;
-					if(nested_comment_count < 0) {
-						end = j+2;
-						break;
-					}
-				}
-				if(end == code.len) {
-					// TODO: Use logCharRange or something when you create it for logToken
-					logChar(LogError, i, 0, i+1, "Block comment is never closed.");
-					logQuit();
-				}
-				goto skip_token_append;
-			} else {
-				for(TokenKind j = 0; j < TOKENS_ROW_COUNT; ++j) {
-					if(!token_strings[j]) continue;
-					if(strlen(token_strings[j]) != end-i) continue;
-					if(strncmp(token_strings[j], code.ptr+i, end-i) == 0) {
-						tok.kind = j;
-						break;
-					}
-				}
-			} break;
+			break;
 			case '"':
 				for(end = i+1; end < code.len; ++end) {
 					if(code.ptr[end] == '"') {
@@ -533,10 +537,23 @@ void evalSingleToken(Context *ctx, u32 pc) {
 		case TokNumber: {
 			bool is_negative = ctx->code.ptr[tok.pos] == '-';
 			u32 start = tok.pos + is_negative;
+			bool is_hex = start+1 < tok.pos+tok.len && ctx->code.ptr[start+1] == 'x';
 			i64 value = 0;
-			for(usize j = start; j < tok.pos+tok.len; ++j) {
-				value *= 10;
-				value += ctx->code.ptr[j] - '0';
+			if(is_hex) {
+				start += 2;
+				for(usize j = start; j < tok.pos+tok.len; ++j) {
+					char c = ctx->code.ptr[j];
+					value *= 16;
+					if(c >= '0' && c <= '9')
+						value += c - '0';
+					else // between 'a' and 'f'
+						value += 10 + c - 'a';
+				}
+			} else {
+				for(usize j = start; j < tok.pos+tok.len; ++j) {
+					value *= 10;
+					value += ctx->code.ptr[j] - '0';
+				}
 			}
 			Range tr = ctx->tc.out_types_range.items[pc];
 			assert(tr.start == tr.end-1);
