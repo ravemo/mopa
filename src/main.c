@@ -137,10 +137,13 @@ Program lexAndParse(Allocator gpa, StringView code) {
 					if(isspace(code.ptr[end])) break;
 				if(isdigit(code.ptr[i])) {
 					bool is_hex = i+1 < end && code.ptr[i+1] == 'x';
+					bool parsing_type_specifier = false;
 					for(usize j = i; j < end; ++j) {
 						if(!isdigit(code.ptr[j])) {
 							if(is_hex && j == i+1) continue;
 							if(is_hex && code.ptr[j] >= 'a' && code.ptr[j] <= 'f') continue;
+							if(code.ptr[j] == '_') parsing_type_specifier = true;
+							if(parsing_type_specifier) continue;
 							logChar(LogError, i, j, end, "Expected number token, found non-digit character.");
 							logQuit();
 						}
@@ -462,6 +465,20 @@ char* getTypeString(TypeIdx tidx) {
 	} unreachable();
 }
 
+TypeIdx typeFromString(const char *str, u32 len) {
+		if(viewEql(span("type"), (StringView){.ptr = str, .len = len})) return TypeType;
+		if(viewEql(span("bool"), (StringView){.ptr = str, .len = len})) return TypeBool;
+		if(viewEql(span("i8"), (StringView){.ptr = str, .len = len})) return TypeI8;
+		if(viewEql(span("i32"), (StringView){.ptr = str, .len = len})) return TypeI32;
+		if(viewEql(span("i64"), (StringView){.ptr = str, .len = len})) return TypeI64;
+		if(viewEql(span("u8"), (StringView){.ptr = str, .len = len})) return TypeU8;
+		if(viewEql(span("u32"), (StringView){.ptr = str, .len = len})) return TypeU32;
+		if(viewEql(span("u64"), (StringView){.ptr = str, .len = len})) return TypeU64;
+		if(viewEql(span("f32"), (StringView){.ptr = str, .len = len})) return TypeF32;
+		if(viewEql(span("f64"), (StringView){.ptr = str, .len = len})) return TypeF64;
+		todo();
+}
+
 void evalSingleToken(Context *ctx, u32 pc) {
 	Token tok = ctx->p.items[pc];
 	switch(tok.kind) {
@@ -543,6 +560,7 @@ void evalSingleToken(Context *ctx, u32 pc) {
 				start += 2;
 				for(usize j = start; j < tok.pos+tok.len; ++j) {
 					char c = ctx->code.ptr[j];
+					if(c == '_') break;
 					value *= 16;
 					if(c >= '0' && c <= '9')
 						value += c - '0';
@@ -551,8 +569,10 @@ void evalSingleToken(Context *ctx, u32 pc) {
 				}
 			} else {
 				for(usize j = start; j < tok.pos+tok.len; ++j) {
+					char c = ctx->code.ptr[j];
+					if(c == '_') break;
 					value *= 10;
-					value += ctx->code.ptr[j] - '0';
+					value += c - '0';
 				}
 			}
 			Range tr = ctx->tc.out_types_range.items[pc];
@@ -786,9 +806,19 @@ void typecheck(Context *ctx) {
 				ctx->p.items[i].kind = TokNop;
 			break;
 			case TokNumber: {
-				TypeIdx t; POP(t);
+				u32 type_specifier_pos = 0;
+				for(u32 j = tok.pos+1; j < tok.pos + tok.len; ++j) {
+					if(ctx->code.ptr[j] != '_') continue;
+					type_specifier_pos = j+1;
+					break;
+				}
+				TypeIdx t;
+				if(type_specifier_pos)
+					t = typeFromString(ctx->code.ptr+type_specifier_pos, tok.pos + tok.len - type_specifier_pos);
+				else
+					POP(t); // TODO Don't do this at all, use inference instead when you implement it
 				append(&ctx->tc.out_types, ctx->gpa, t);
-				PUSH(t);
+				if(!type_specifier_pos) PUSH(t);
 			} break;
 			case TokString:
 				append(&ctx->tc.out_types, ctx->gpa, pointerOf(TypeU8));

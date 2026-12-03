@@ -1,5 +1,5 @@
-u32 : 3 9 5 7
-drop // drops 7
-drop // drops 5
-drop // drops 9
-drop // drops 3
+u32 : 3 9 5 7 print_stack
+drop print_stack // drops 7
+drop print_stack // drops 5
+drop print_stack // drops 9
+drop print_stack // drops 3
