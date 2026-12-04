@@ -1,1 +1,1 @@
-u32 : 1 2 3 swap print_stack
+1_u32 2 3 swap print_stack

@@ -284,7 +284,7 @@ typedef struct {
 	u8 *ptr;
 	u32 len;
 	u32 next_token;
-} ComptimeDatum;
+} ComptimeData;
 typedef struct {
 	Allocator gpa;
 	Program p;
@@ -300,7 +300,7 @@ typedef struct {
 	TypeIdxArray ct_ts;
 
 	Array(u32) open_brace_pos;
-	Array(ComptimeDatum) comptime_data;
+	Array(ComptimeData) comptime_data;
 
 	bool enable_runtime_ts_update;
 } Context;
@@ -339,8 +339,8 @@ u32 getRangeCount(Range r) {
 } while(0);
 
 #define POP(x) do { \
-	assert(ctx->stack >= ctx->stack_bot + sizeof(x)); \
 	ctx->stack -= sizeof(x); \
+	assert(ctx->stack >= ctx->stack_bot); \
 	memcpy(&x, ctx->stack, sizeof(x)); \
 } while(0);
 char debug_buf[4096];
@@ -375,7 +375,12 @@ char readEscapedChar(const char *ptr, u32 *pos, u32 len) {
 u32 getTypeSize(TypeIdx tidx) {
 	// TODO: #type_table
 	switch(tidx) {
-		default: todo();
+		default:
+			Type t = tl.items[tidx];
+			switch(t.tag) {
+				default: todo();
+				case TypePointer: return 8;
+			}
 		case TypeNone: return 0; break;
 		case TypeType: return 4; break;
 		case TypeBool: return 1; break;
@@ -447,6 +452,12 @@ TypeIdx typeFromString(const char *str, u32 len) {
 		if(viewEql(span("f32"), (StringView){.ptr = str, .len = len})) return TypeF32;
 		if(viewEql(span("f64"), (StringView){.ptr = str, .len = len})) return TypeF64;
 		todo();
+}
+
+void updateTypeStack(Allocator gpa, TypeIdxArray *stack, TypecheckInfo info, Range in_range, Range out_range) {
+		stack->len -= getRangeCount(in_range);
+		for(u32 i = out_range.start; i < out_range.end; ++i)
+			append(stack, gpa, info.out_types.items[i]);
 }
 
 void evalSingleToken(Context *ctx, u32 pc) {
@@ -603,9 +614,7 @@ void evalSingleToken(Context *ctx, u32 pc) {
 	if(ctx->enable_runtime_ts_update) {
 		Range in_range = ctx->tc.in_types_range.items[pc];
 		Range out_range = ctx->tc.out_types_range.items[pc];
-		ctx->ts.len -= getRangeCount(in_range);
-		for(u32 i = out_range.start; i < out_range.end; ++i)
-			append(&ctx->ts, ctx->gpa, ctx->tc.out_types.items[i]);
+		updateTypeStack(ctx->gpa, &ctx->ts, ctx->tc, in_range, out_range);
 	}
 }
 
@@ -651,6 +660,20 @@ bool isPointer(TypeIdx tidx) {
 	return tl.items[tidx].tag == TypePointer;
 }
 
+bool isNumeric(TypeIdx tidx) {
+	switch(tidx) {
+		default: return false;
+		case TypeI8: return true;
+		case TypeI32: return true;
+		case TypeI64: return true;
+		case TypeU8: return true;
+		case TypeU32: return true;
+		case TypeU64: return true;
+		case TypeF32: return true;
+		case TypeF64: return true;
+	}
+}
+
 void typecheck(Context *ctx) {
 	for(usize i = 0; i < ctx->p.len; ++i) {
 		Token tok = ctx->p.items[i];
@@ -669,7 +692,7 @@ void typecheck(Context *ctx) {
 				assert(false);
 			break;
 			case TokPrintComptimeStack:
-				printf("%s\n", printStack(ctx));
+				printf("Comptime stack: %s\n", printStack(ctx));
 			break;
 			case TokPrintStack:
 			case TokNop:
@@ -728,14 +751,12 @@ void typecheck(Context *ctx) {
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
 			} break;
 			case TokDecl: {
-				assert(AT_REV(ctx->ct_ts, 0) == TypeType);
-				assert(AT_REV(ctx->ct_ts, 1) == TypeSymbol);
-				TypeIdx t; POP(t);
-				assert(LAST(ctx->ts) == t);
+				assert(LAST(ctx->ct_ts) == TypeSymbol);
+				TypeIdx t = LAST(ctx->ts);
 				u32 len; POP(len);
 				char *ptr; POP(ptr);
 				ctx->p.items[i].kind = TokNop;
-				printf("Declaring new variable: %.*s\n", len, ptr);
+				printf("Declaring new variable of type `%s`: %.*s\n", getTypeString(t), len, ptr);
 			} break;
 			case TokTypeAnnotation:
 				u32 token_count = evalNTypes(ctx, 1, i, &ctx->ct_tc.out_types);
@@ -756,19 +777,26 @@ void typecheck(Context *ctx) {
 				ctx->p.items[i].kind = TokNop;
 			break;
 			case TokNumber: {
-				u32 type_specifier_pos = 0;
+				TypeIdx t = TypeNone;
 				for(u32 j = tok.pos+1; j < tok.pos + tok.len; ++j) {
 					if(ctx->code.ptr[j] != '_') continue;
-					type_specifier_pos = j+1;
+					t = typeFromString(ctx->code.ptr + (j+1), tok.pos + tok.len - (j+1));
+					assert(t);
 					break;
+				} // it would be nice if we had for-else like in zig...
+				if(!t) {
+					FOR_REVERSE(j, ctx->ts.len) {
+						TypeIdx cur_type = ctx->ts.items[j];
+						if(!isNumeric(cur_type)) continue;
+						t = cur_type;
+						break;
+					}
+					if(!t) {
+						logToken(LogError, tok, "Can not infer a type for this number.");
+						logQuit();
+					}
 				}
-				TypeIdx t;
-				if(type_specifier_pos)
-					t = typeFromString(ctx->code.ptr+type_specifier_pos, tok.pos + tok.len - type_specifier_pos);
-				else
-					POP(t); // TODO Don't do this at all, use inference instead when you implement it
 				append(&ctx->tc.out_types, ctx->gpa, t);
-				if(!type_specifier_pos) PUSH(t);
 			} break;
 			case TokString:
 				append(&ctx->tc.out_types, ctx->gpa, pointerOf(TypeU8));
@@ -803,12 +831,8 @@ void typecheck(Context *ctx) {
 		append(&ctx->ct_tc.in_types_range, ctx->gpa, (Range){last_ct_in_len, ctx->ct_tc.in_types.len});
 		append(&ctx->ct_tc.out_types_range, ctx->gpa, (Range){last_ct_out_len, ctx->ct_tc.out_types.len});
 
-		ctx->ts.len -= getRangeCount(LAST(ctx->tc.in_types_range));
-		for(u32 j = last_out_len; j < ctx->tc.out_types.len; ++j)
-			append(&ctx->ts, ctx->gpa, ctx->tc.out_types.items[j]);
-		ctx->ct_ts.len -= getRangeCount(LAST(ctx->ct_tc.in_types_range));
-		for(u32 j = last_ct_out_len; j < ctx->ct_tc.out_types.len; ++j)
-			append(&ctx->ct_ts, ctx->gpa, ctx->ct_tc.out_types.items[j]);
+		updateTypeStack(ctx->gpa, &ctx->ts, ctx->tc, LAST(ctx->tc.in_types_range), LAST(ctx->tc.out_types_range));
+		updateTypeStack(ctx->gpa, &ctx->ct_ts, ctx->ct_tc, LAST(ctx->ct_tc.in_types_range), LAST(ctx->ct_tc.out_types_range));
 	}
 	ctx->stack_bot = ctx->stack; // TODO clear it properly
 	ctx->ts.len = 0;

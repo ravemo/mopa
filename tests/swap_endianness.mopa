@@ -1,2 +1,2 @@
-u64 : 0x0123456789abcdef 0xfedcba9876543210 print_stack swap print_stack
+0x0123456789abcdef_u64 0xfedcba9876543210 print_stack swap print_stack
 

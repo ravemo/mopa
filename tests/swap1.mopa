@@ -1,1 +1,1 @@
-u32 : 7 u8 : 6 print_stack swap print_stack
+7_u32 6_u8 print_stack swap print_stack

@@ -1,4 +1,4 @@
-u32 : 3 9 5 7 print_stack
+3_u32 9 5 7 print_stack
 drop print_stack // drops 7
 drop print_stack // drops 5
 drop print_stack // drops 9

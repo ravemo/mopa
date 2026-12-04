@@ -1,1 +1,1 @@
-i32 : 6 u32 : 3 : dupn print_stack
+6_i32 3_u32 : dupn print_stack
