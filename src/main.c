@@ -467,7 +467,7 @@ void evalSingleToken(Context *ctx, u32 pc) {
 			printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 			logQuit();
 		case TokPrintStack:
-			printf("%s\n", printStack(ctx));
+			printf("Runtime stack: %s\n", printStack(ctx));
 		break;
 		case TokDupn: {
 			u32 type_size = getTypeSize(LAST(ctx->ts));
@@ -482,11 +482,13 @@ void evalSingleToken(Context *ctx, u32 pc) {
 		case TokSwap: {
 			u32 swap_size1 = getTypeSize(AT_REV(ctx->ts, 1));
 			u32 swap_size2 = getTypeSize(AT_REV(ctx->ts, 0));
+			u32 total_size = swap_size1 + swap_size2;
 			usize bump_scope = pushBump();
-			u8 *tmp_mem = allocT(bump, u8, swap_size1 + swap_size2);
-			memcpy(tmp_mem, ctx->stack - swap_size1 - swap_size2, swap_size1 + swap_size2);
-			memcpy(ctx->stack - swap_size1 - swap_size2, tmp_mem + swap_size1, swap_size2);
-			memcpy(ctx->stack - swap_size2, tmp_mem, swap_size1);
+			u8 *tmp_mem = allocT(bump, u8, total_size);
+			u8* base = ctx->stack - total_size;
+			memcpy(tmp_mem, base, total_size);
+			memcpy(base, tmp_mem + swap_size1, swap_size2);
+			memcpy(base + swap_size2, tmp_mem, swap_size1);
 			popBump(bump_scope);
 		} break;
 		case TokDrop: {
@@ -586,7 +588,7 @@ void evalSingleToken(Context *ctx, u32 pc) {
 		} break;
 		case TokPrintI32: {
 			u32 num; POP(num);
-			printf("%d", num);
+			printf("%d\n", num);
 			PUSH(num);
 		} break;
 		case TokPrint: {
@@ -720,10 +722,10 @@ void typecheck(Context *ctx) {
 				append(&ctx->tc.out_types, ctx->gpa, tl.items[ptr_type].Pointer);
 			} break;
 		case TokSwap: {
-			append(&ctx->tc.in_types, ctx->gpa, AT_REV(ctx->ts, 0));
 			append(&ctx->tc.in_types, ctx->gpa, AT_REV(ctx->ts, 1));
-			append(&ctx->tc.out_types, ctx->gpa, AT_REV(ctx->ts, 1));
+			append(&ctx->tc.in_types, ctx->gpa, AT_REV(ctx->ts, 0));
 			append(&ctx->tc.out_types, ctx->gpa, AT_REV(ctx->ts, 0));
+			append(&ctx->tc.out_types, ctx->gpa, AT_REV(ctx->ts, 1));
 		} break;
 			case TokDrop: {
 				append(&ctx->tc.in_types, ctx->gpa, LAST(ctx->tc.out_types));
