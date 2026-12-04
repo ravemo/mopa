@@ -296,8 +296,13 @@ typedef struct {
 	u8 *stack;
 	TypecheckInfo ct_tc;
 
+	TypeIdxArray ts; // ts = type stack
+	TypeIdxArray ct_ts;
+
 	Array(u32) open_brace_pos;
 	Array(ComptimeDatum) comptime_data;
+
+	bool enable_runtime_ts_update;
 } Context;
 TypeArray tl = {0};
 
@@ -328,40 +333,6 @@ u32 getRangeCount(Range r) {
 	return r.end - r.start;
 }
 
-u32 getLastNTypes(TypecheckInfo *tc, u32 n, u32 pos, TypeIdx *out_types, u32 *last_pos) {
-	u32 pushed = 0;
-	u32 deficit = 0;
-	u32 surplus = 0;
-	FOR_REVERSE(i, pos) {
-		if(last_pos) *last_pos = i;
-		Range out_range = tc->out_types_range.items[i];
-		Range in_range = tc->in_types_range.items[i];
-
-		if(out_range.end - out_range.start > deficit) {
-			u32 max_pushable = out_range.end - out_range.start - deficit;
-			FOR_REVERSE(j, max_pushable) {
-				assert(out_range.start + j < tc->out_types.len);
-				TypeIdx t = tc->out_types.items[out_range.start + j];
-				assert(t < tl.len);
-				if(pushed < n) out_types[pushed++] = t;
-				else ++surplus;
-			}
-			if(pushed >= n) break;
-			deficit = 0;
-		} else {
-			deficit -= out_range.end - out_range.start;
-		}
-		deficit += in_range.end - in_range.start;
-	}
-	assert(pushed >= n);
-	for(u32 i = 0; i < n/2; ++i) {
-		TypeIdx tmp = out_types[i];
-		out_types[i] = out_types[n-i-1];
-		out_types[n-i-1] = tmp;
-	}
-	return surplus;
-}
-
 #define PUSH(x) do { \
 	memcpy(ctx->stack, &(x), sizeof(x)); \
 	ctx->stack += sizeof(x); \
@@ -372,7 +343,6 @@ u32 getLastNTypes(TypecheckInfo *tc, u32 n, u32 pos, TypeIdx *out_types, u32 *la
 	ctx->stack -= sizeof(x); \
 	memcpy(&x, ctx->stack, sizeof(x)); \
 } while(0);
-
 char debug_buf[4096];
 char* printStack(Context *ctx) {
 	int len = 0;
@@ -489,9 +459,7 @@ void evalSingleToken(Context *ctx, u32 pc) {
 			printf("%s\n", printStack(ctx));
 		break;
 		case TokDupn: {
-			TypeIdx last_types[1];
-			getLastNTypes(&ctx->tc, 1, pc, last_types, NULL);
-			u32 type_size = getTypeSize(last_types[0]);
+			u32 type_size = getTypeSize(LAST(ctx->ts));
 			u32 dupe_count = getRangeCount(ctx->tc.out_types_range.items[pc]);
 			// PUSH with dynamic size
 			u8 *duped_ptr = ctx->stack - type_size;
@@ -501,10 +469,8 @@ void evalSingleToken(Context *ctx, u32 pc) {
 			}
 		} break;
 		case TokSwap: {
-			TypeIdx last_types[2];
-			getLastNTypes(&ctx->tc, 2, pc, last_types, NULL);
-			u32 swap_size1 = getTypeSize(last_types[0]);
-			u32 swap_size2 = getTypeSize(last_types[1]);
+			u32 swap_size1 = getTypeSize(AT_REV(ctx->ts, 1));
+			u32 swap_size2 = getTypeSize(AT_REV(ctx->ts, 0));
 			usize bump_scope = pushBump();
 			u8 *tmp_mem = allocT(bump, u8, swap_size1 + swap_size2);
 			memcpy(tmp_mem, ctx->stack - swap_size1 - swap_size2, swap_size1 + swap_size2);
@@ -513,9 +479,7 @@ void evalSingleToken(Context *ctx, u32 pc) {
 			popBump(bump_scope);
 		} break;
 		case TokDrop: {
-			TypeIdx last_types[1];
-			getLastNTypes(&ctx->tc, 1, pc, last_types, NULL);
-			u32 drop_size = getTypeSize(last_types[0]);
+			u32 drop_size = getTypeSize(LAST(ctx->ts));
 			ctx->stack -= drop_size;
 			assert(ctx->stack >= ctx->stack_bot);
 		} break;
@@ -525,10 +489,7 @@ void evalSingleToken(Context *ctx, u32 pc) {
 			POP(len);
 			POP(ptr);
 			assert(idx < len);
-			TypeIdx last_types[3];
-			getLastNTypes(&ctx->tc, 3, pc, last_types, NULL);
-			Type array_type = tl.items[last_types[0]];
-			assert(array_type.tag == TypePointer);
+			Type array_type = tl.items[AT_REV(ctx->ts, 2)];
 			TypeIdx elem_tidx = array_type.Pointer;
 			u32 elem_size = getTypeSize(elem_tidx);
 			u8 *elem_pos = ptr + elem_size * idx;
@@ -607,7 +568,7 @@ void evalSingleToken(Context *ctx, u32 pc) {
 				char c = readEscapedChar(ctx->code.ptr + tok.pos + 1, &j, len);
 				append(&unescaped_string, ctx->gpa, c);
 			}
-			len = j;
+			len = unescaped_string.len;
 			char *ptr = unescaped_string.ptr;
 			PUSH(ptr);
 			PUSH(len);
@@ -637,6 +598,14 @@ void evalSingleToken(Context *ctx, u32 pc) {
 		TYPE_CASE(F64);
 		TYPE_CASE(Type);
 #undef TYPE_CASE
+	}
+
+	if(ctx->enable_runtime_ts_update) {
+		Range in_range = ctx->tc.in_types_range.items[pc];
+		Range out_range = ctx->tc.out_types_range.items[pc];
+		ctx->ts.len -= getRangeCount(in_range);
+		for(u32 i = out_range.start; i < out_range.end; ++i)
+			append(&ctx->ts, ctx->gpa, ctx->tc.out_types.items[i]);
 	}
 }
 
@@ -677,11 +646,6 @@ u32 evalNTypes(Context *ctx, u32 n, u32 pos, TypeIdxArray *out_types) {
 	return pos - last_pos;
 }
 
-void evalTopNTokens(Context *ctx, u32 tok_count, u32 pc) {
-	for(usize i = pc - tok_count + 1; i <= pc; ++i)
-		evalSingleToken(ctx, i);
-}
-
 bool isPointer(TypeIdx tidx) {
 	assert(tidx < tl.len);
 	return tl.items[tidx].tag == TypePointer;
@@ -711,13 +675,11 @@ void typecheck(Context *ctx) {
 			case TokNop:
 				break;
 			case TokDupn: {
-				TypeIdx last_types[1];
-				getLastNTypes(&ctx->ct_tc, 1, i, last_types, NULL);
-				assert(last_types[0] == TypeU32);
+				// TODO: Create POP_TYPED
+				assert(LAST(ctx->ct_ts) == TypeU32);
 				u32 dup_count; POP(dup_count);
 
-				getLastNTypes(&ctx->tc, 1, i, last_types, NULL);
-				TypeIdx cloned_type = last_types[0];
+				TypeIdx cloned_type = LAST(ctx->ts);
 
 				append(&ctx->tc.in_types, ctx->gpa, cloned_type);
 				for(u32 j = 0; j < dup_count; ++j) {
@@ -725,24 +687,20 @@ void typecheck(Context *ctx) {
 				}
 			} break;
 			case TokIndex: {
-				assert(ctx->tc.out_types.len >= 2);
-				TypeIdx last_types[3];
-				getLastNTypes(&ctx->tc, 3, i, last_types, NULL);
-				assert(last_types[2] == TypeU32); // index
-				assert(last_types[1] == TypeU32); // size for bounds checking
-				if(!isPointer(last_types[0])) {
-					logToken(LogError, tok, "Expected pointer type on third-to-last element on stack, found element of type `%s`", getTypeString(last_types[0]));
+				assert(AT_REV(ctx->ts, 0) == TypeU32); // index
+				assert(AT_REV(ctx->ts, 1) == TypeU32); // size for bounds checking
+				TypeIdx ptr_type = AT_REV(ctx->ts, 2);
+				if(!isPointer(ptr_type)) {
+					logToken(LogError, tok, "Expected pointer type on third-to-last element on stack, found element of type `%s`", getTypeString(ptr_type));
 					logQuit();
 				}
-				append(&ctx->tc.out_types, ctx->gpa, tl.items[last_types[0]].Pointer);
+				append(&ctx->tc.out_types, ctx->gpa, tl.items[ptr_type].Pointer);
 			} break;
 		case TokSwap: {
-			TypeIdx last_types[2];
-			getLastNTypes(&ctx->tc, 2, i, last_types, NULL);
-			append(&ctx->tc.in_types, ctx->gpa, last_types[0]);
-			append(&ctx->tc.in_types, ctx->gpa, last_types[1]);
-			append(&ctx->tc.out_types, ctx->gpa, last_types[1]);
-			append(&ctx->tc.out_types, ctx->gpa, last_types[0]);
+			append(&ctx->tc.in_types, ctx->gpa, AT_REV(ctx->ts, 0));
+			append(&ctx->tc.in_types, ctx->gpa, AT_REV(ctx->ts, 1));
+			append(&ctx->tc.out_types, ctx->gpa, AT_REV(ctx->ts, 1));
+			append(&ctx->tc.out_types, ctx->gpa, AT_REV(ctx->ts, 0));
 		} break;
 			case TokDrop: {
 				append(&ctx->tc.in_types, ctx->gpa, LAST(ctx->tc.out_types));
@@ -754,34 +712,26 @@ void typecheck(Context *ctx) {
 				u32 open_pos = pop(&ctx->open_brace_pos);
 				// TODO: Is it really correct to allow for tokens inside an array to consume elements produced outside of it?
 				TypeCount c = getTypeCount(&ctx->tc, open_pos, i);
-				// TODO: init outside of loop, reset here
-				Allocator tmp = initArena();
-				TypeIdx *last_types = allocT(tmp, TypeIdx, c.count);
-				getLastNTypes(&ctx->tc, c.count, i, last_types, NULL);
 				if(c.count <= 0) {
 					logToken(LogError, tok, "Can not infer type of empty array");
 					logQuit();
 				}
-				TypeIdx first_type = last_types[0];
+				TypeIdx first_type = AT_REV(ctx->ts, 0);
 				for(u32 j = 1; j < c.count; ++j) {
-					TypeIdx cur_type = last_types[j];
+					TypeIdx cur_type = AT_REV(ctx->ts, j);
 					if(cur_type != first_type) {
 						logToken(LogError, tok, "When creating an array, expected element of type `%s`, but found an element of type `%s`", getTypeString(first_type), getTypeString(cur_type));
 						logQuit();
 					}
 				}
-				deinitArena(tmp);
 				append(&ctx->tc.out_types, ctx->gpa, pointerOf(first_type));
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
 			} break;
 			case TokDecl: {
-				TypeIdx last_types[2];
-				getLastNTypes(&ctx->ct_tc, 2, i, last_types, NULL);
-				assert(last_types[1] == TypeType);
-				assert(last_types[0] == TypeSymbol);
+				assert(AT_REV(ctx->ct_ts, 0) == TypeType);
+				assert(AT_REV(ctx->ct_ts, 1) == TypeSymbol);
 				TypeIdx t; POP(t);
-				getLastNTypes(&ctx->tc, 1, i, last_types, NULL);
-				assert(last_types[0] == t);
+				assert(LAST(ctx->ts) == t);
 				u32 len; POP(len);
 				char *ptr; POP(ptr);
 				ctx->p.items[i].kind = TokNop;
@@ -801,7 +751,7 @@ void typecheck(Context *ctx) {
 				}
 			break;
 			case TokSymbol:
-				evalTopNTokens(ctx, 1, i);
+				evalSingleToken(ctx, i);
 				append(&ctx->ct_tc.out_types, ctx->gpa, TypeSymbol);
 				ctx->p.items[i].kind = TokNop;
 			break;
@@ -824,17 +774,13 @@ void typecheck(Context *ctx) {
 				append(&ctx->tc.out_types, ctx->gpa, pointerOf(TypeU8));
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
 			break;
-			case TokPrintI32: {
-				TypeIdx last_types[1];
-				getLastNTypes(&ctx->tc, 1, i, last_types, NULL);
-				assert(last_types[0] == TypeI32);
-			} break;
-			case TokPrint: {
-				TypeIdx last_types[2];
-				getLastNTypes(&ctx->tc, 2, i, last_types, NULL);
-				assert(isPointer(last_types[0]));
-				assert(last_types[1] == TypeU32);
-			} break;
+			case TokPrintI32:
+				assert(LAST(ctx->ts) == TypeI32);
+			break;
+			case TokPrint:
+				assert(isPointer(AT_REV(ctx->ts, 1)));
+				assert(AT_REV(ctx->ts, 0) == TypeU32);
+			break;
 
 			case TokVoid:
 			case TokBool:
@@ -856,8 +802,16 @@ void typecheck(Context *ctx) {
 		append(&ctx->ct_tc.arg_types_range, ctx->gpa, (Range){last_ct_arg_len, ctx->ct_tc.arg_types.len});
 		append(&ctx->ct_tc.in_types_range, ctx->gpa, (Range){last_ct_in_len, ctx->ct_tc.in_types.len});
 		append(&ctx->ct_tc.out_types_range, ctx->gpa, (Range){last_ct_out_len, ctx->ct_tc.out_types.len});
+
+		ctx->ts.len -= getRangeCount(LAST(ctx->tc.in_types_range));
+		for(u32 j = last_out_len; j < ctx->tc.out_types.len; ++j)
+			append(&ctx->ts, ctx->gpa, ctx->tc.out_types.items[j]);
+		ctx->ct_ts.len -= getRangeCount(LAST(ctx->ct_tc.in_types_range));
+		for(u32 j = last_ct_out_len; j < ctx->ct_tc.out_types.len; ++j)
+			append(&ctx->ct_ts, ctx->gpa, ctx->ct_tc.out_types.items[j]);
 	}
 	ctx->stack_bot = ctx->stack; // TODO clear it properly
+	ctx->ts.len = 0;
 }
 
 #define PUSH_STACK_PTR(x) do { \
@@ -1030,6 +984,7 @@ int main(int argc, char** argv) {
 	RangeArray compile_segments = {0};
 	append(&compile_segments, ctx.gpa, (Range){0, ctx.p.len});
 	typecheck(&ctx);
+	ctx.enable_runtime_ts_update = true;
 	for(usize i = 0; i < ctx.p.len; ++i)
 		evalSingleToken(&ctx, i);
 	//compile(p, code, tc, compile_segments);

@@ -4,10 +4,13 @@ Make a qbe-like IR
 Make this language compilable too (last level only)
 Make an asteroids game on this language
 Only perform compile-time execution after typechecking entire program to cleanly separate all compile-time levels (would this even be possible? if not, try to create a feature that would allow for separation of modules or something. Make it as minimal as possible to allow for the separation of levels)
+Implement automated testing
 Remove print and print_i32 function, use print_stack instead
-Implement runtime print_stack function
 Implement extern function definition with libffi
 Implement struct declaration
-Implement automated testing
+>Implement pull
+Implement runtime print_stack function
+Implement automated testing (no asserts on output yet)
 Add type stack
->Add typed integer literal (eg 10_u32)
+Reset type stack before interpreting, re-populate it as you interpret it based on tc.out_stack and in_stack
+Add typed integer literal (eg 10_u32)
