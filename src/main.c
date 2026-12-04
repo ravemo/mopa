@@ -52,6 +52,7 @@ CREATE_TABLE_TOKENS(
 	push,              "\s0",        "\0", Tok\p0,    1, 1, 0,
 	drop,              "\s0",        "\0", Tok\p0,    0, 1, 0,
 	dupn,              "\s0",        "\0", Tok\p0,    1, 0, 0, // out depends on comptime constant
+	pull,              "\s0",        "\0", Tok\p0,    0, 0, 1,
 
 	// logic and arithmetic operators
 	and,               "\0",         "\0", Tok\p0,    1, 1, 1,
@@ -517,6 +518,23 @@ void evalSingleToken(Context *ctx, u32 pc) {
 		case TokOpenBrace:
 			append(&ctx->open_brace_pos, ctx->gpa, pc);
 		break;
+		case TokPull:
+			u32 elem_size = getTypeSize(ctx->tc.out_types.items[ctx->tc.out_types_range.items[pc].start]);
+			// TODO: Don't do linear search, by following next_token and incrementing a global index we can always
+			// get the correct info in O(1) and assert correctness.
+			assert(ctx->comptime_data.len > 0);
+			ComptimeData data = ctx->comptime_data.items[0];
+			for(usize i = 0; i < ctx->comptime_data.len-1; ++i) {
+				if(ctx->comptime_data.items[i].next_token != pc) continue;
+				data = ctx->comptime_data.items[i+1];
+				break;
+			}
+			assert(data.len == elem_size);
+			// PUSH with dynamic size
+			memcpy(ctx->stack, data.ptr, data.len);
+			ctx->stack += data.len;
+		break;
+		case TokPrintComptimeStack:
 		case TokCloseBrace:
 			u32 open_pos = pop(&ctx->open_brace_pos);
 			TypeCount c = getTypeCount(&ctx->tc, open_pos, pc);
@@ -693,6 +711,22 @@ void typecheck(Context *ctx) {
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
 			break;
+			case TokPull: {
+				TypeIdx last_type = LAST(ctx->ct_ts);
+
+				u32 type_size = getTypeSize(last_type);
+				// TODO: Create a proper allocator (maybe a linear one?) for comptime data
+				u8 *ct_data = allocT(ctx->gpa, u8, type_size);
+
+				ctx->stack -= type_size;
+				assert(ctx->stack >= ctx->stack_bot);
+				memcpy(ct_data, ctx->stack, type_size);
+
+				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
+				emplace(&ctx->comptime_data, ctx->gpa, .ptr = ct_data, .len = type_size);
+				append(&ctx->ct_tc.in_types, ctx->gpa, last_type);
+				append(&ctx->tc.out_types, ctx->gpa, last_type);
+			} break;
 			case TokPrintComptimeStack:
 				printf("Comptime stack: %s\n", printStack(ctx));
 			break;

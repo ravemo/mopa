@@ -8,7 +8,8 @@ Implement automated testing
 Remove print and print_i32 function, use print_stack instead
 Implement extern function definition with libffi
 Implement struct declaration
->Implement pull
+>Make struct declaration work with runtime structs
+Implement pull
 Implement runtime print_stack function
 Implement automated testing (no asserts on output yet)
 Add type stack
