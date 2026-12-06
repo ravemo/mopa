@@ -26,6 +26,7 @@ CREATE_TABLE_TOKENS(
 	decl,              "let",        "\0", Tok\p0,   0, 2, 0,
 	extern,            "\0",         "\0", Tok\p0,   0, 4, 0,
 	type annotation,   ":",          "\0", Tok\p0,   0, 1, 0,
+	struct,            "struct",     "\0", Tok\p0,   0, 2, 0, // at least 2, but can be arbitrarily many since we will a static array
 
 	// builtin types
 	// Should this really be here?
@@ -242,6 +243,7 @@ typedef enum {
 
 	TypePointer,
 	TypeFunction,
+	TypeStruct,
 } TypeIdx;
 
 typedef Array(TypeIdx) TypeIdxArray;
@@ -273,10 +275,16 @@ typedef struct {
 } FnSignature;
 
 typedef struct {
+	TypeIdx *fields;
+	u32 field_count;
+} Struct;
+
+typedef struct {
 	TypeIdx tag;
 	union {
 		TypeIdx Pointer;
 		FnSignature Function;
+		Struct Struct;
 	};
 } Type;
 typedef Array(Type) TypeArray;
@@ -326,6 +334,18 @@ TypeIdx functionOf(TypeIdxArray arg_types, TypeIdxArray in_types, TypeIdxArray o
 		return i;
 	}
 	append(&tl, leak, (Type){TypeFunction, .Function = (FnSignature){.arg_types = arg_types, .in_types = in_types, .out_types = out_types}});
+	return tl.len-1;
+}
+TypeIdx structOf(Context *ctx, TypeIdx* fields, u32 field_count) {
+	for(usize i = 0; i < tl.len; ++i) {
+		if(tl.items[i].tag != TypeStruct) continue;
+		Struct ti = tl.items[i].Struct;
+		if(ti.field_count != field_count) continue;
+		for(u32 j = 0; j < field_count; ++j)
+			if(ti.fields[j] != fields[j]) continue;
+		return i;
+	}
+	append(&tl, ctx->gpa, (Type){TypeStruct, .Struct = (Struct){ .field_count = field_count, .fields = fields }});
 	return tl.len-1;
 }
 
@@ -438,6 +458,7 @@ char* getTypeString(TypeIdx tidx) {
 		case TypeSymbol: return "symbol"; break;
 		case TypePointer: return tprint("pointer to %s", getTypeString(t.Pointer)); break;
 		case TypeFunction: return "function TODO"; break;
+		case TypeStruct: return tprint("struct TODO"); break;
 	} unreachable();
 }
 
@@ -461,12 +482,20 @@ void updateTypeStack(Allocator gpa, TypeIdxArray *stack, TypecheckInfo info, Ran
 			append(stack, gpa, info.out_types.items[i]);
 }
 
+// TODO: Rename this to evalToken
 void evalSingleToken(Context *ctx, u32 pc) {
 	Token tok = ctx->p.items[pc];
 	switch(tok.kind) {
 		default:
 			printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 			logQuit();
+		case TokStruct: {
+			u32 arr_len; POP(arr_len);
+			TypeIdx *arr_ptr; POP(arr_ptr);
+			TypeIdx *fields = dupe(ctx->gpa, sizeof(*arr_ptr)*arr_len, arr_ptr);
+			TypeIdx new_idx = structOf(ctx, fields, arr_len);
+			PUSH(new_idx);
+		} break;
 		case TokPrintStack:
 			printf("Runtime stack: %s\n", printStack(ctx));
 		break;
@@ -694,6 +723,7 @@ bool isNumeric(TypeIdx tidx) {
 	}
 }
 
+// TODO: Make typecheckToken function
 void typecheck(Context *ctx) {
 	for(usize i = 0; i < ctx->p.len; ++i) {
 		Token tok = ctx->p.items[i];
@@ -711,6 +741,14 @@ void typecheck(Context *ctx) {
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
 			break;
+			case TokStruct: {
+				TypeIdx type_pointer_t = pointerOf(TypeType);
+				assert(AT_REV(ctx->ts, 1) == type_pointer_t);
+				assert(AT_REV(ctx->ts, 0) == TypeU32);
+				append(&ctx->tc.in_types, ctx->gpa, TypeU32);
+				append(&ctx->tc.in_types, ctx->gpa, type_pointer_t);
+				append(&ctx->tc.out_types, ctx->gpa, TypeType);
+			} break;
 			case TokPull: {
 				TypeIdx last_type = LAST(ctx->ct_ts);
 
