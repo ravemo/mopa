@@ -135,8 +135,17 @@ Program lexAndParse(Allocator gpa, StringView code) {
 		Token tok = {.pos = i};
 		switch(code.ptr[i]) {
 			default:
-				for(end = i+1; end < code.len; ++end)
-					if(isspace(code.ptr[end])) break;
+				for(end = i+1; end < code.len; ++end) {
+					char c = code.ptr[end];
+					if(isspace(c)) break;
+					if(isalnum(code.ptr[end-1])) {
+						// NOTE: There might be some exceptions to this in the future
+						// (like maybe `c"` for c strings)
+						if(!isalnum(c) && c != '_') {
+							break;
+						}
+					}
+				}
 				if(isdigit(code.ptr[i])) {
 					bool is_hex = i+1 < end && code.ptr[i+1] == 'x';
 					bool parsing_type_specifier = false;
