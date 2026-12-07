@@ -237,6 +237,7 @@ typedef enum {
 	// TODO: #type_table, #tl_duplicate_code: These base types will be used for pushing into
 	// tl. To avoid duplicate code, put this into a table and use x-macros
 	TypeNone,
+	TypeVoid,
 	TypeType,
 	TypeBool,
 	TypeI8,
@@ -412,6 +413,7 @@ u32 getTypeSize(TypeIdx tidx) {
 				case TypePointer: return 8;
 			}
 		case TypeNone: return 0; break;
+		case TypeVoid: return 0; break;
 		case TypeType: return 4; break;
 		case TypeBool: return 1; break;
 		case TypeI8: return 1; break;
@@ -454,6 +456,7 @@ char* getTypeString(TypeIdx tidx) {
 	Type t = tl.items[tidx];
 	switch(t.tag) {
 		case TypeNone: return "none"; break;
+		case TypeVoid: return "void"; break;
 		case TypeType: return "type"; break;
 		case TypeBool: return "bool"; break;
 		case TypeI8: return "i8"; break;
@@ -473,6 +476,7 @@ char* getTypeString(TypeIdx tidx) {
 
 TypeIdx typeFromString(const char *str, u32 len) {
 		if(viewEql(span("type"), (StringView){.ptr = str, .len = len})) return TypeType;
+		if(viewEql(span("void"), (StringView){.ptr = str, .len = len})) return TypeVoid;
 		if(viewEql(span("bool"), (StringView){.ptr = str, .len = len})) return TypeBool;
 		if(viewEql(span("i8"), (StringView){.ptr = str, .len = len})) return TypeI8;
 		if(viewEql(span("i32"), (StringView){.ptr = str, .len = len})) return TypeI32;
@@ -502,6 +506,28 @@ void evalSingleToken(Context *ctx, u32 pc) {
 		default:
 			printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 			logQuit();
+		case TokExtern: {
+			u32 type_count = getRangeCount(ctx->tc.in_types_range.items[pc]);
+			u32 arg_count = type_count-2;
+			TypeIdx out_type; POP(out_type);
+			TypeIdx *args = allocT(ctx->gpa, TypeIdx, arg_count);
+			for(u32 i = 0; i < arg_count; ++i) {
+				TypeIdx arg_type; POP(arg_type);
+				args[arg_count-i-1] = arg_type;
+			}
+			TypeIdx in_type; POP(in_type);
+			printf("Declaring new function of type `%s -> ", getTypeString(in_type));
+			if(type_count == 2) {
+				printf("%s`\n", getTypeString(out_type));
+			} else { // type_count > 2
+				printf("(");
+				for(u32 j = 0; j < arg_count; ++j) {
+					printf("%s", getTypeString(args[j]));
+					if(j < arg_count-1) printf(", ");
+				}
+				printf(") -> %s`\n", getTypeString(out_type));
+			}
+		} break;
 		case TokStruct: {
 			u32 arr_len; POP(arr_len);
 			TypeIdx *arr_ptr; POP(arr_ptr);
@@ -658,8 +684,8 @@ void evalSingleToken(Context *ctx, u32 pc) {
 			PUSH(ptr); PUSH(len);
 		} break;
 		case TokNop: break;
-		case TokVoid: break;
 #define TYPE_CASE(suffix) case Tok##suffix: { TypeIdx t = Type##suffix; PUSH(t); } break
+		TYPE_CASE(Void);
 		TYPE_CASE(Bool);
 		TYPE_CASE(I8);
 		TYPE_CASE(I32);
@@ -754,6 +780,18 @@ void typecheck(Context *ctx) {
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
 			break;
+			case TokExtern: {
+				u32 type_count;
+				for(type_count = 0; AT_REV(ctx->ts, type_count) == TypeType; ++type_count);
+				for(u32 j = 0; j < type_count; ++j)
+					append(&ctx->tc.in_types, ctx->gpa, TypeType);
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
+
+				if(type_count < 2) {
+					logToken(LogError, tok, "Expected at least two types (in and out) in function declaration.");
+					logQuit();
+				}
+			} break;
 			case TokStruct: {
 				TypeIdx type_pointer_t = pointerOf(TypeType);
 				append(&ctx->tc.in_types, ctx->gpa, TypeU32);
@@ -1079,6 +1117,7 @@ int main(int argc, char** argv) {
 
 	// #tl_duplicate_code
 	append(&tl, ctx.gpa, (Type) {.tag = TypeNone});
+	append(&tl, ctx.gpa, (Type) {.tag = TypeVoid});
 	append(&tl, ctx.gpa, (Type) {.tag = TypeType});
 	append(&tl, ctx.gpa, (Type) {.tag = TypeBool});
 	append(&tl, ctx.gpa, (Type) {.tag = TypeI8});
