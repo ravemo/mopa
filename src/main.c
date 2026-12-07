@@ -24,8 +24,10 @@ CREATE_TABLE_TOKENS(
 	string,            NULL,         "\0", Tok\p0,    0, 0, 2,
 
 	decl,              "let",        "\0", Tok\p0,   0, 2, 0,
-	extern,            "\0",         "\0", Tok\p0,   0, 4, 0,
+	fn,                "\0",         "\0", Tok\p0,   0, 0, 0,
+	extern,            "\0",         "\0", Tok\p0,   0, 0, 0,
 	type annotation,   ":",          "\0", Tok\p0,   0, 1, 0,
+	right arrow,       "->",         "\0", Tok\p0,   0, 0, 0,
 	struct,            "struct",     "\0", Tok\p0,   0, 2, 0, // at least 2, but can be arbitrarily many since we will a static array
 
 	// builtin types
@@ -279,9 +281,9 @@ typedef struct {
 } TypecheckInfo;
 
 typedef struct {
-	TypeIdxArray arg_types;
 	TypeIdxArray in_types;
 	TypeIdxArray out_types;
+	TypeIdxArray arg_types;
 } FnSignature;
 
 typedef struct {
@@ -452,6 +454,21 @@ TypeCount getTypeCount(TypecheckInfo *tc, u32 start, u32 end) {
 	return c;
 }
 
+char* getTypeString(TypeIdx tidx);
+char* printTypeList(char *buf, TypeIdx *ptr, u32 len) {
+	if(len == 1) {
+		buf += sprintf(buf, "%s", getTypeString(ptr[0]));
+	} else {
+		buf += sprintf(buf, "(");
+		for(u32 i = 0; i < len; ++i) {
+			buf += sprintf(buf, "%s", getTypeString(ptr[i]));
+			if(i < len-1) buf += sprintf(buf, ", ");
+		}
+		buf += sprintf(buf, ")");
+	}
+	return buf;
+}
+
 char* getTypeString(TypeIdx tidx) {
 	Type t = tl.items[tidx];
 	switch(t.tag) {
@@ -469,7 +486,17 @@ char* getTypeString(TypeIdx tidx) {
 		case TypeF64: return "f64"; break;
 		case TypeSymbol: return "symbol"; break;
 		case TypePointer: return tprint("pointer to %s", getTypeString(t.Pointer)); break;
-		case TypeFunction: return "function TODO"; break;
+		case TypeFunction:
+			FnSignature fn = t.Function;
+			char buf_bot[4096] = {0};
+			char *buf = buf_bot;
+			buf = printTypeList(buf, fn.in_types.items, fn.in_types.len);
+			buf += sprintf(buf, " -> ");
+			buf = printTypeList(buf, fn.arg_types.items, fn.arg_types.len);
+			buf += sprintf(buf, " -> ");
+			buf = printTypeList(buf, fn.out_types.items, fn.out_types.len);
+			return tprint("%s", buf_bot);
+		break;
 		case TypeStruct: return tprint("struct TODO"); break;
 	} unreachable();
 }
@@ -499,6 +526,28 @@ void updateTypeStack(Allocator gpa, TypeIdxArray *stack, TypecheckInfo info, Ran
 		append(stack, gpa, info.out_types.items[i]);
 }
 
+ComptimeData getComptimeDataAt(Context *ctx, u32 pc) {
+	// TODO: Don't do linear search, by following next_token and incrementing a global index we can always
+	// get the correct info in O(1) and assert correctness.
+	assert(ctx->comptime_data.len > 0);
+	ComptimeData data = ctx->comptime_data.items[0];
+	for(usize i = 0; i < ctx->comptime_data.len-1; ++i) {
+		if(ctx->comptime_data.items[i].next_token != pc) continue;
+		data = ctx->comptime_data.items[i+1];
+		break;
+	}
+	return data;
+}
+
+#define REVERSE_ARRAY(arr, start, end) \
+	for(u32 i = 0; i < ((end) - (start))/2; ++i) { \
+		typeof(*(arr)->items) *a = &(arr)->items[(start) + i]; \
+		typeof(*(arr)->items) *b = &(arr)->items[(end) - i - 1]; \
+		typeof(*(arr)->items) tmp = *a; \
+		*a = *b; \
+		*b = tmp; \
+	}
+
 // TODO: Rename this to evalToken
 void evalSingleToken(Context *ctx, u32 pc) {
 	Token tok = ctx->p.items[pc];
@@ -506,27 +555,32 @@ void evalSingleToken(Context *ctx, u32 pc) {
 		default:
 			printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 			logQuit();
-		case TokExtern: {
-			u32 type_count = getRangeCount(ctx->tc.in_types_range.items[pc]);
-			u32 arg_count = type_count-2;
-			TypeIdx out_type; POP(out_type);
-			TypeIdx *args = allocT(ctx->gpa, TypeIdx, arg_count);
-			for(u32 i = 0; i < arg_count; ++i) {
-				TypeIdx arg_type; POP(arg_type);
-				args[arg_count-i-1] = arg_type;
+		case TokFn: {
+			ComptimeData raw_data = getComptimeDataAt(ctx, pc);
+			assert(raw_data.len == sizeof(FnSignature));
+			FnSignature signature = *(FnSignature*)raw_data.ptr;
+			RSET(in_count, signature.in_types.len, 0);
+			RSET(arg_count, signature.arg_types.len, 0);
+			RSET(out_count, signature.out_types.len, 0);
+			u32 j;
+			TypeIdx cur_type;
+			for(j = 0; j < out_count; ++j) {
+				POP(cur_type);
+				append(&signature.out_types, ctx->gpa, cur_type);
 			}
-			TypeIdx in_type; POP(in_type);
-			printf("Declaring new function of type `%s -> ", getTypeString(in_type));
-			if(type_count == 2) {
-				printf("%s`\n", getTypeString(out_type));
-			} else { // type_count > 2
-				printf("(");
-				for(u32 j = 0; j < arg_count; ++j) {
-					printf("%s", getTypeString(args[j]));
-					if(j < arg_count-1) printf(", ");
-				}
-				printf(") -> %s`\n", getTypeString(out_type));
+			for(j = 0; j < arg_count; ++j) {
+				POP(cur_type);
+				append(&signature.arg_types, ctx->gpa, cur_type);
 			}
+			for(j = 0; j < in_count; ++j) {
+				POP(cur_type);
+				append(&signature.in_types, ctx->gpa, cur_type);
+			}
+			REVERSE_ARRAY(&signature.out_types, 0, out_count);
+			REVERSE_ARRAY(&signature.arg_types, 0, arg_count);
+			REVERSE_ARRAY(&signature.in_types, 0, in_count);
+			TypeIdx t = functionOf(signature.arg_types, signature.in_types, signature.out_types);
+			printf("Creating new function type `%s`\n", getTypeString(t));
 		} break;
 		case TokStruct: {
 			u32 arr_len; POP(arr_len);
@@ -588,15 +642,7 @@ void evalSingleToken(Context *ctx, u32 pc) {
 		break;
 		case TokPull:
 			u32 elem_size = getTypeSize(ctx->tc.out_types.items[ctx->tc.out_types_range.items[pc].start]);
-			// TODO: Don't do linear search, by following next_token and incrementing a global index we can always
-			// get the correct info in O(1) and assert correctness.
-			assert(ctx->comptime_data.len > 0);
-			ComptimeData data = ctx->comptime_data.items[0];
-			for(usize i = 0; i < ctx->comptime_data.len-1; ++i) {
-				if(ctx->comptime_data.items[i].next_token != pc) continue;
-				data = ctx->comptime_data.items[i+1];
-				break;
-			}
+			ComptimeData data = getComptimeDataAt(ctx, pc);
 			assert(data.len == elem_size);
 			// PUSH with dynamic size
 			memcpy(ctx->stack, data.ptr, data.len);
@@ -683,6 +729,8 @@ void evalSingleToken(Context *ctx, u32 pc) {
 			printf("%.*s", len, ptr);
 			PUSH(ptr); PUSH(len);
 		} break;
+		case TokRightArrow:
+		case TokExtern:
 		case TokNop: break;
 #define TYPE_CASE(suffix) case Tok##suffix: { TypeIdx t = Type##suffix; PUSH(t); } break
 		TYPE_CASE(Void);
@@ -708,7 +756,6 @@ void evalSingleToken(Context *ctx, u32 pc) {
 
 // evaluates the minimal number of tokens so that at least n elements are pushed into the stack
 u32 evalNTypes(Context *ctx, u32 n, u32 pos, TypeIdxArray *out_types) {
-	// BLOCK: Fix this, this is wrong. Returning 1 more than it should
 	u32 deficit = 0;
 	u32 last_pos = pos;
 	u32 out_starting_len = out_types->len;
@@ -725,12 +772,11 @@ u32 evalNTypes(Context *ctx, u32 n, u32 pos, TypeIdxArray *out_types) {
 				assert(t < tl.len);
 				append(out_types, ctx->gpa, t);
 			}
-			if(out_types->len - out_starting_len >= n) break;
-			deficit = 0;
+			deficit += in_range.end - in_range.start;
 		} else {
 			deficit -= out_range.end - out_range.start;
 		}
-		deficit += in_range.end - in_range.start;
+		if(deficit == 0 && out_types->len - out_starting_len >= n) break;
 	}
 	for(u32 i = 0; i < (out_types->len - out_starting_len)/2; ++i) {
 		TypeIdx *a = &out_types->items[out_starting_len + i];
@@ -780,17 +826,39 @@ void typecheck(Context *ctx) {
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
 			break;
-			case TokExtern: {
+			case TokRightArrow: {
+				TypeIdx last_type = LAST(ctx->ts);
 				u32 type_count;
-				for(type_count = 0; AT_REV(ctx->ts, type_count) == TypeType; ++type_count);
-				for(u32 j = 0; j < type_count; ++j)
+				for(type_count = 0; AT_REV(ctx->ts, type_count) == last_type; ++type_count);
+				PUSH(type_count);
+				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
+			} break;
+			case TokFn: {
+				u32 out_count;
+				for(out_count = 0; AT_REV(ctx->ts, out_count) == TypeType; ++out_count);
+				for(u32 j = 0; j < out_count; ++j)
 					append(&ctx->tc.in_types, ctx->gpa, TypeType);
-				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
 
-				if(type_count < 2) {
-					logToken(LogError, tok, "Expected at least two types (in and out) in function declaration.");
-					logQuit();
-				}
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeU32);
+				u32 arg_count; POP(arg_count);
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeU32);
+				u32 in_count; POP(in_count);
+				out_count -= arg_count; // Double counting...
+				arg_count -= in_count; // Right arrow double-counts the in-types
+				FnSignature *ct_data = allocT(ctx->gpa, FnSignature, 1);
+				memset(ct_data, 0, sizeof(*ct_data));
+				ct_data->in_types.len = in_count;
+				ct_data->arg_types.len = arg_count;
+				ct_data->out_types.len = out_count;
+				
+				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
+				emplace(&ctx->comptime_data, ctx->gpa, .ptr = (u8*)ct_data, .len = sizeof(*ct_data));
+
+				append(&ctx->tc.out_types, ctx->gpa, TypeType);
+			} break;
+			case TokExtern: {
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeType);
 			} break;
 			case TokStruct: {
 				TypeIdx type_pointer_t = pointerOf(TypeType);
