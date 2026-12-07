@@ -486,9 +486,13 @@ TypeIdx typeFromString(const char *str, u32 len) {
 }
 
 void updateTypeStack(Allocator gpa, TypeIdxArray *stack, TypecheckInfo info, Range in_range, Range out_range) {
-		stack->len -= getRangeCount(in_range);
-		for(u32 i = out_range.start; i < out_range.end; ++i)
-			append(stack, gpa, info.out_types.items[i]);
+	u32 in_count = getRangeCount(in_range);
+	for(u32 i = 0; i < in_count; ++i) {
+		assert(AT_REV(*stack, in_count-i-1) == info.in_types.items[in_range.start + i]);
+	}
+	stack->len -= in_count;
+	for(u32 i = out_range.start; i < out_range.end; ++i)
+		append(stack, gpa, info.out_types.items[i]);
 }
 
 // TODO: Rename this to evalToken
@@ -752,8 +756,6 @@ void typecheck(Context *ctx) {
 			break;
 			case TokStruct: {
 				TypeIdx type_pointer_t = pointerOf(TypeType);
-				assert(AT_REV(ctx->ts, 1) == type_pointer_t);
-				assert(AT_REV(ctx->ts, 0) == TypeU32);
 				append(&ctx->tc.in_types, ctx->gpa, TypeU32);
 				append(&ctx->tc.in_types, ctx->gpa, type_pointer_t);
 				append(&ctx->tc.out_types, ctx->gpa, TypeType);
@@ -809,7 +811,7 @@ void typecheck(Context *ctx) {
 			append(&ctx->tc.out_types, ctx->gpa, AT_REV(ctx->ts, 1));
 		} break;
 			case TokDrop: {
-				append(&ctx->tc.in_types, ctx->gpa, LAST(ctx->tc.out_types));
+				append(&ctx->tc.in_types, ctx->gpa, LAST(ctx->ts));
 			} break;
 			case TokOpenBrace: {
 				append(&ctx->open_brace_pos, ctx->gpa, i);
@@ -842,7 +844,9 @@ void typecheck(Context *ctx) {
 				printf("Declaring new variable of type `%s`: %.*s\n", getTypeString(t), len, ptr);
 			} break;
 			case TokTypeAnnotation:
+				usize last_len = ctx->ct_tc.out_types.len;
 				u32 token_count = evalNTypes(ctx, 1, i, &ctx->ct_tc.out_types);
+				ctx->ts.len -= ctx->ct_tc.out_types.len - last_len;
 				for(usize j = i-token_count; j <= i; ++j) {
 					// TODO: It would be possible to remove some types from tc.out_types itself
 					ctx->tc.out_types_range.items[j].end = ctx->tc.out_types_range.items[j].start;
