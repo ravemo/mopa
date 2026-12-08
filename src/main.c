@@ -581,6 +581,9 @@ void evalToken(Context *ctx, u32 pc) {
 			REVERSE_ARRAY(&signature.in_types, 0, in_count);
 			TypeIdx t = functionOf(signature.arg_types, signature.in_types, signature.out_types);
 			printf("Creating new function type `%s`\n", getTypeString(t));
+			PUSH(t);
+		} break;
+		case TokExtern: {
 		} break;
 		case TokStruct: {
 			u32 arr_len; POP(arr_len);
@@ -730,7 +733,6 @@ void evalToken(Context *ctx, u32 pc) {
 			PUSH(ptr); PUSH(len);
 		} break;
 		case TokRightArrow:
-		case TokExtern:
 		case TokNop: break;
 #define TYPE_CASE(suffix) case Tok##suffix: { TypeIdx t = Type##suffix; PUSH(t); } break
 		TYPE_CASE(Void);
@@ -851,8 +853,10 @@ void typecheck(Context *ctx) {
 				append(&ctx->tc.out_types, ctx->gpa, TypeType);
 			} break;
 			case TokExtern: {
-				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
-				append(&ctx->ct_tc.in_types, ctx->gpa, TypeType);
+				TypeIdx t; POP(t);
+				u32 sym_len; POP(sym_len);
+				u8 *sym_ptr; POP(sym_ptr);
+				printf("Registering new extern symbol `%.*s` with type `%s`\n", sym_len, sym_ptr, getTypeString(t));
 			} break;
 			case TokStruct: {
 				TypeIdx type_pointer_t = pointerOf(TypeType);
