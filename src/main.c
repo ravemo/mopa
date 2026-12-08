@@ -778,13 +778,7 @@ u32 evalNTypes(Context *ctx, u32 n, u32 pos, TypeIdxArray *out_types) {
 		}
 		if(deficit == 0 && out_types->len - out_starting_len >= n) break;
 	}
-	for(u32 i = 0; i < (out_types->len - out_starting_len)/2; ++i) {
-		TypeIdx *a = &out_types->items[out_starting_len + i];
-		TypeIdx *b = &out_types->items[out_types->len - i - 1];
-		TypeIdx tmp = *a;
-		*a = *b;
-		*b = tmp;
-	}
+	REVERSE_ARRAY(out_types, out_starting_len, out_types->len);
 	for(u32 i = last_pos; i < pos; ++i) evalSingleToken(ctx, i);
 	return pos - last_pos;
 }
