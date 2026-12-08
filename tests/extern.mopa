@@ -1,4 +1,1 @@
-// TODO: I need to be able to support multiple in/out too...
 `printf void -> u8* u32 u8* -> void fn : extern
-
-// -> operator: counts how many types of the previous type exists and pushes it to comptime.

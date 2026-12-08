@@ -22,11 +22,13 @@ CREATE_TABLE_TOKENS(
 	symbol,            NULL,         "\0", Tok\p0,    0, 0, 1,
 	number,            NULL,         "\0", Tok\p0,    0, 0, 1,
 	string,            NULL,         "\0", Tok\p0,    0, 0, 2,
+	c string,          NULL,         "\0", Tok\p0,    0, 0, 1,
 
 	decl,              "let",        "\0", Tok\p0,   0, 2, 0,
 	fn,                "\0",         "\0", Tok\p0,   0, 0, 0,
 	extern,            "\0",         "\0", Tok\p0,   0, 0, 0,
 	type annotation,   ":",          "\0", Tok\p0,   0, 1, 0,
+// -> operator: counts how many types of the previous type exists and pushes it to comptime.
 	right arrow,       "->",         "\0", Tok\p0,   0, 0, 0,
 	struct,            "struct",     "\0", Tok\p0,   0, 2, 0, // at least 2, but can be arbitrarily many since we will a static array
 
@@ -137,6 +139,7 @@ Program lexAndParse(Allocator gpa, StringView code) {
 		Token tok = {.pos = i};
 		switch(code.ptr[i]) {
 			default:
+handle_default_case:
 				for(end = i+1; end < code.len; ++end) {
 					char c = code.ptr[end];
 					if(isspace(c)) break;
@@ -215,6 +218,15 @@ Program lexAndParse(Allocator gpa, StringView code) {
 					if(isspace(code.ptr[end])) break;
 				tok.kind = TokSymbol;
 			break;
+			case 'c':
+				if(i >= code.len-1 || code.ptr[i+1] != '"') goto handle_default_case;
+				for(end = i+2; end < code.len; ++end) {
+					if(code.ptr[end] == '"') {
+						end += 1;
+						break;
+					}
+				}
+				tok.kind = TokCString;
 		}
 		tok.len = end-i;
 		if(tok.kind == TokNone) {
@@ -707,6 +719,7 @@ void evalToken(Context *ctx, u32 pc) {
 			PUSH(ptr);
 			PUSH(len);
 		} break;
+		case TokCString:
 		case TokString: {
 			// TODO: pre-allocate all memory instead of appending in a loop
 			Array(char) unescaped_string = {0};
@@ -716,10 +729,14 @@ void evalToken(Context *ctx, u32 pc) {
 				char c = readEscapedChar(ctx->code.ptr + tok.pos + 1, &j, len);
 				append(&unescaped_string, ctx->gpa, c);
 			}
-			len = unescaped_string.len;
-			char *ptr = unescaped_string.ptr;
-			PUSH(ptr);
-			PUSH(len);
+			if(tok.kind == TokCString) {
+				append(&unescaped_string, ctx->gpa, '\0');
+				PUSH(unescaped_string.ptr);
+			} else {
+				len = unescaped_string.len;
+				PUSH(unescaped_string.ptr);
+				PUSH(len);
+			}
 		} break;
 		case TokPrintI32: {
 			u32 num; POP(num);
@@ -989,6 +1006,9 @@ void typecheck(Context *ctx) {
 				}
 				append(&ctx->tc.out_types, ctx->gpa, t);
 			} break;
+			case TokCString:
+				append(&ctx->tc.out_types, ctx->gpa, pointerOf(TypeU8));
+			break;
 			case TokString:
 				append(&ctx->tc.out_types, ctx->gpa, pointerOf(TypeU8));
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
