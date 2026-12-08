@@ -549,7 +549,7 @@ ComptimeData getComptimeDataAt(Context *ctx, u32 pc) {
 	}
 
 // TODO: Rename this to evalToken
-void evalSingleToken(Context *ctx, u32 pc) {
+void evalToken(Context *ctx, u32 pc) {
 	Token tok = ctx->p.items[pc];
 	switch(tok.kind) {
 		default:
@@ -779,7 +779,7 @@ u32 evalNTypes(Context *ctx, u32 n, u32 pos, TypeIdxArray *out_types) {
 		if(deficit == 0 && out_types->len - out_starting_len >= n) break;
 	}
 	REVERSE_ARRAY(out_types, out_starting_len, out_types->len);
-	for(u32 i = last_pos; i < pos; ++i) evalSingleToken(ctx, i);
+	for(u32 i = last_pos; i < pos; ++i) evalToken(ctx, i);
 	return pos - last_pos;
 }
 
@@ -959,7 +959,7 @@ void typecheck(Context *ctx) {
 				}
 			break;
 			case TokSymbol:
-				evalSingleToken(ctx, i);
+				evalToken(ctx, i);
 				append(&ctx->ct_tc.out_types, ctx->gpa, TypeSymbol);
 				ctx->p.items[i].kind = TokNop;
 			break;
@@ -1198,7 +1198,7 @@ int main(int argc, char** argv) {
 	typecheck(&ctx);
 	ctx.enable_runtime_ts_update = true;
 	for(usize i = 0; i < ctx.p.len; ++i)
-		evalSingleToken(&ctx, i);
+		evalToken(&ctx, i);
 	//compile(p, code, tc, compile_segments);
 	//RangeArray removed_segments = {0};
 	//while(true) {
