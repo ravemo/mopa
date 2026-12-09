@@ -1,0 +1,6 @@
+`a u32 u32 -> u8* u32 u8* -> u8 u64 64 fn : extern
+`b u32 u32 -> u8* u32 u8* -> u8 fn : extern
+`c u32 u32 -> u8* u32 u8* fn : extern
+`d u32 -> i64 -> u8 fn : extern
+// TODO later: `e u32 -> i8 fn : extern // equivalent to u32 -> void -> i8
+// TODO later: `f i32 fn : extern // equivalent to void -> void -> i32

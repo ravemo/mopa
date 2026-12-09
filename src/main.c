@@ -20,6 +20,7 @@ CREATE_TABLE_TOKENS(
 	none,              NULL,         "\0", Tok\p0,    0, 0, 0,
 	nop,               "nop",        "\0", Tok\p0,    0, 0, 0,
 	symbol,            NULL,         "\0", Tok\p0,    0, 0, 1,
+	word,              NULL,         "\0", Tok\p0,    0, 0, 0, // counts depend on what it is...
 	number,            NULL,         "\0", Tok\p0,    0, 0, 1,
 	string,            NULL,         "\0", Tok\p0,    0, 0, 2,
 	c string,          NULL,         "\0", Tok\p0,    0, 0, 1,
@@ -98,6 +99,7 @@ typedef struct {
 	u32 len;
 } Token;
 typedef Array(Token) Program;
+
 
 typedef enum {
 	LogInfo,
@@ -201,6 +203,16 @@ handle_default_case:
 							tok.kind = j;
 							break;
 						}
+					}
+					if(tok.kind == TokNone) {
+						bool is_valid_word = true;
+						for(u32 j = i; j < end; ++j) {
+							char c = code.ptr[j];
+							if(isalnum(c) || c == '_') continue;
+							is_valid_word = false;
+							break;
+						}
+						if(is_valid_word) tok.kind = TokWord;
 					}
 				}
 			break;
@@ -318,6 +330,19 @@ typedef struct {
 	u32 len;
 	u32 next_token;
 } ComptimeData;
+
+typedef struct {
+	TypeIdx t;
+	StringView name;
+} Variable;
+
+typedef struct {
+	u32 parent;
+	u32 start;
+	u32 end;
+	Variable var;
+} Scope;
+
 typedef struct {
 	Allocator gpa;
 	Program p;
@@ -336,7 +361,13 @@ typedef struct {
 	Array(ComptimeData) comptime_data;
 
 	bool enable_runtime_ts_update;
+
+	Array(Scope) scopes;
 } Context;
+
+StringView getTokenString(Context *ctx, Token tok) {
+	return (StringView) { .ptr = &ctx->code.ptr[tok.pos], .len = tok.len };
+}
 TypeArray tl = {0};
 
 TypeIdx pointerOf(TypeIdx t) {
@@ -536,6 +567,12 @@ void updateTypeStack(Allocator gpa, TypeIdxArray *stack, TypecheckInfo info, Ran
 	stack->len -= in_count;
 	for(u32 i = out_range.start; i < out_range.end; ++i)
 		append(stack, gpa, info.out_types.items[i]);
+}
+
+void registerVariable(Context *ctx, char *ptr, u32 len, TypeIdx t, u32 pc) {
+	Variable var = {.name = (StringView){.ptr = ptr, .len = len}, .t = t};
+	emplace(&ctx->scopes, ctx->gpa, .parent = ctx->scopes.len - 1, .start = pc, .var = var);
+	printf("Declaring new variable of type `%s`: %.*s\n", getTypeString(t), len, ptr);
 }
 
 ComptimeData getComptimeDataAt(Context *ctx, u32 pc) {
@@ -839,6 +876,17 @@ void typecheck(Context *ctx) {
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
 			break;
+			case TokWord: {
+				Variable var = {0};
+				for(u32 scope_idx = ctx->scopes.len-1; scope_idx != 0; scope_idx = ctx->scopes.items[scope_idx].parent) {
+					Scope scope = ctx->scopes.items[scope_idx];
+					if(!viewEql(scope.var.name, getTokenString(ctx, tok))) continue;
+					var = scope.var;
+					break;
+				}
+				if(var.t == 0) todo(); // report error
+				todo(); // yipee
+			} break;
 			case TokRightArrow: {
 				TypeIdx last_type = LAST(ctx->ts);
 				u32 type_count;
@@ -872,8 +920,8 @@ void typecheck(Context *ctx) {
 			case TokExtern: {
 				TypeIdx t; POP(t);
 				u32 sym_len; POP(sym_len);
-				u8 *sym_ptr; POP(sym_ptr);
-				printf("Registering new extern symbol `%.*s` with type `%s`\n", sym_len, sym_ptr, getTypeString(t));
+				char *sym_ptr; POP(sym_ptr);
+				registerVariable(ctx, sym_ptr, sym_len, t, i);
 			} break;
 			case TokStruct: {
 				TypeIdx type_pointer_t = pointerOf(TypeType);
@@ -962,7 +1010,7 @@ void typecheck(Context *ctx) {
 				u32 len; POP(len);
 				char *ptr; POP(ptr);
 				ctx->p.items[i].kind = TokNop;
-				printf("Declaring new variable of type `%s`: %.*s\n", getTypeString(t), len, ptr);
+				registerVariable(ctx, ptr, len, t, i);
 			} break;
 			case TokTypeAnnotation:
 				usize last_len = ctx->ct_tc.out_types.len;
@@ -1194,6 +1242,7 @@ int main(int argc, char** argv) {
 		.stack_bot = malloc(1000000000), // 1 GB
 	};
 	ctx.stack = ctx.stack_bot;
+	append(&ctx.scopes, ctx.gpa, (Scope){0});
 	if(argc <= 1) {
 		fprintf(stderr, "No source file provided.\n");
 		exit(1);
