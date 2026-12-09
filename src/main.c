@@ -248,7 +248,7 @@ handle_default_case:
 		append(&p, gpa, tok);
 skip_token_append:
 		assert(end > i);
-		i = end;
+		i = end-1;
 	}
 	return p;
 }
@@ -604,6 +604,10 @@ void evalToken(Context *ctx, u32 pc) {
 		default:
 			printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 			logQuit();
+		case TokMul: {
+			TypeIdx t; POP(t);
+			TypeIdx ptr_t = pointerOf(t); PUSH(ptr_t);
+		} break;
 		case TokFn: {
 			ComptimeData raw_data = getComptimeDataAt(ctx, pc);
 			assert(raw_data.len == sizeof(FnSignature));
@@ -876,6 +880,14 @@ void typecheck(Context *ctx) {
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
 			break;
+			case TokMul: {
+				if(LAST(ctx->ts) == TypeType) {
+					append(&ctx->tc.in_types, ctx->gpa, TypeType);
+					append(&ctx->tc.out_types, ctx->gpa, TypeType);
+				} else {
+					todo();
+				}
+			} break;
 			case TokWord: {
 				Variable var = {0};
 				for(u32 scope_idx = ctx->scopes.len-1; scope_idx != 0; scope_idx = ctx->scopes.items[scope_idx].parent) {
