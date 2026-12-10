@@ -775,10 +775,10 @@ void evalToken(Context *ctx, u32 pc) {
 		case TokExtern: {
 		} break;
 		case TokStruct: {
-			u32 arr_len; POP(arr_len);
-			TypeIdx *arr_ptr; POP(arr_ptr);
-			TypeIdx *fields = dupe(ctx->gpa, sizeof(*arr_ptr)*arr_len, arr_ptr);
-			TypeIdx new_idx = structOf(ctx, fields, arr_len);
+			u32 field_count = getRangeCount(ctx->tc.in_types_range.items[pc]);
+			TypeIdx *fields = allocT(ctx->gpa, TypeIdx, field_count);
+			SIZED_POP(fields, field_count*getTypeSize(TypeType));
+			TypeIdx new_idx = structOf(ctx, fields, field_count);
 			PUSH(new_idx);
 		} break;
 		case TokPrintStack:
@@ -1080,9 +1080,10 @@ void typecheck(Context *ctx) {
 				registerVariable(ctx, sym_ptr, sym_len, t, i);
 			} break;
 			case TokStruct: {
-				TypeIdx type_pointer_t = pointerOf(TypeType);
-				append(&ctx->tc.in_types, ctx->gpa, type_pointer_t);
-				append(&ctx->tc.in_types, ctx->gpa, TypeU32);
+				u32 field_count;
+				for(field_count = 0; AT_REV(ctx->ts, field_count) == TypeType; ++field_count);
+				for(u32 j = 0; j < field_count; ++j)
+					append(&ctx->tc.in_types, ctx->gpa, TypeType);
 				append(&ctx->tc.out_types, ctx->gpa, TypeType);
 			} break;
 			case TokPull: {
@@ -1172,7 +1173,9 @@ void typecheck(Context *ctx) {
 			} break;
 			case TokTypeAnnotation:
 				usize last_len = ctx->ct_tc.out_types.len;
+				ctx->enable_runtime_ts_update = true;
 				u32 token_count = evalNTypes(ctx, 1, i, &ctx->ct_tc.out_types);
+				ctx->enable_runtime_ts_update = false;
 				ctx->ts.len -= ctx->ct_tc.out_types.len - last_len;
 				for(usize j = i-token_count; j <= i; ++j) {
 					// TODO: It would be possible to remove some types from tc.out_types itself

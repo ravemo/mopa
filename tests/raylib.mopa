@@ -1,4 +1,4 @@
-`Color { u8 u8 u8 u8 } struct let
+`Color u8 u8 u8 u8 struct let :
 `ClearBackground void -> Color -> void fn : extern
 
 /*
