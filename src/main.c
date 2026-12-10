@@ -279,7 +279,7 @@ CREATE_TABLE_TYPES(
 	u64,      "\0", Type\p0,  8, ffi_type_uint64,     \2\, \3\, \4,  \0\, \1\, \2
 	f32,      "\0", Type\p0,  4, ffi_type_float,      \2\, \3\, \4,  \0\, \1\, \2
 	f64,      "\0", Type\p0,  8, ffi_type_double,     \2\, \3\, \4,  \0\, \1\, \2
-	pointer,  NULL, Type\p0,  8, ffi_type_pointer,    \2\, \3\, \4,  \0\, \1\, \2
+	pointer,  NULL, Type\p0,  8, -,                   -,             \0\, \1\, \2
 	brace,    "\0", Type\p0,  0, -,                   -,             \0\, \1\, \2
 	// After this we have composite types, so tl[idx] does not necessarily give a type of the same tag
 // TODO: Remove this, just use string
@@ -340,7 +340,9 @@ typedef struct {
 
 typedef struct {
 	TypeIdx t;
+	b32 defined;
 	StringView name;
+	void *value_ptr;
 } Variable;
 
 typedef struct {
@@ -470,6 +472,8 @@ u32 getTypeSize(TypeIdx tidx) {
 		default:
 			Type t = tl.items[tidx];
 			switch(t.tag) {
+				case TypePointer: return 8;
+				case TypeFunction: return 0;
 				default: todo();
 			}
 		case TypeBrace: return 0;
@@ -504,16 +508,16 @@ TypeCount getTypeCount(TypecheckInfo *tc, u32 start, u32 end) {
 }
 
 const char* getTypeString(TypeIdx tidx);
-char* printTypeList(char *buf, TypeIdx *ptr, u32 len) {
+char* printTypeList(char *buf, TypeIdx *ptr, u32 len, char *delim) {
 	if(len == 1) {
 		buf += sprintf(buf, "%s", getTypeString(ptr[0]));
 	} else {
-		buf += sprintf(buf, "(");
+		buf += sprintf(buf, "%c", delim[0]);
 		for(u32 i = 0; i < len; ++i) {
 			buf += sprintf(buf, "%s", getTypeString(ptr[i]));
 			if(i < len-1) buf += sprintf(buf, ", ");
 		}
-		buf += sprintf(buf, ")");
+		buf += sprintf(buf, "%c", delim[1]);
 	}
 	return buf;
 }
@@ -522,19 +526,24 @@ const char* getTypeString(TypeIdx tidx) {
 	Type t = tl.items[tidx];
 	switch(t.tag) {
 		default: assert(type_strings[t.tag]); return type_strings[t.tag];
-		case TypePointer: return tprint("pointer to %s", getTypeString(t.Pointer)); break;
-		case TypeFunction:
+		case TypePointer: return tprint("pointer to %s", getTypeString(t.Pointer));
+		case TypeFunction: {
 			FnSignature fn = t.Function;
 			char buf_bot[4096] = {0};
 			char *buf = buf_bot;
-			buf = printTypeList(buf, fn.in_types.items, fn.in_types.len);
+			buf = printTypeList(buf, fn.in_types.items, fn.in_types.len, "()");
 			buf += sprintf(buf, " -> ");
-			buf = printTypeList(buf, fn.arg_types.items, fn.arg_types.len);
+			buf = printTypeList(buf, fn.arg_types.items, fn.arg_types.len, "()");
 			buf += sprintf(buf, " -> ");
-			buf = printTypeList(buf, fn.out_types.items, fn.out_types.len);
+			buf = printTypeList(buf, fn.out_types.items, fn.out_types.len, "()");
 			return tprint("%s", buf_bot);
-		break;
-		case TypeStruct: return tprint("struct TODO"); break;
+		}
+		case TypeStruct:
+			Struct st = t.Struct;
+			char buf_bot[4096] = {0};
+			char *buf = buf_bot;
+			buf = printTypeList(buf, st.fields, st.field_count, "{}");
+			return tprint("struct %s", buf_bot);
 	} unreachable();
 }
 
@@ -587,7 +596,8 @@ void updateTypeStack(Context *ctx, TypeIdxArray *stack, TypecheckInfo info, Rang
 }
 
 void registerVariable(Context *ctx, char *ptr, u32 len, TypeIdx t, u32 pc) {
-	Variable var = {.name = (StringView){.ptr = ptr, .len = len}, .t = t};
+	void *value_ptr = allocT(ctx->gpa, u8, getTypeSize(t));
+	Variable var = {.name = (StringView){.ptr = ptr, .len = len}, .t = t, .value_ptr = value_ptr, .defined = false};
 	emplace(&ctx->scopes, ctx->gpa, .parent = ctx->scopes.len - 1, .start = pc, .var = var);
 	printf("Declaring new variable of type `%s`: %.*s\n", getTypeString(t), len, ptr);
 }
@@ -614,26 +624,32 @@ ComptimeData getComptimeDataAt(Context *ctx, u32 pc) {
 		*b = tmp; \
 	}
 
-Variable getVariable(Context *ctx, StringView name) {
-	Variable var = {0};
+Variable* getVariablePtr(Context *ctx, StringView name) {
 	for(u32 scope_idx = ctx->scopes.len-1; scope_idx != 0; scope_idx = ctx->scopes.items[scope_idx].parent) {
 		Scope scope = ctx->scopes.items[scope_idx];
 		if(!viewEql(scope.var.name, name)) continue;
-		var = scope.var;
-		break;
+		return &ctx->scopes.items[scope_idx].var;
 	}
-	return var;
+	return NULL;
+}
+Variable getVariable(Context *ctx, StringView name) {
+	for(u32 scope_idx = ctx->scopes.len-1; scope_idx != 0; scope_idx = ctx->scopes.items[scope_idx].parent) {
+		Scope scope = ctx->scopes.items[scope_idx];
+		if(!viewEql(scope.var.name, name)) continue;
+		return scope.var;
+	}
+	return (Variable){0};
 }
 
-u32 popUntilBrace(Context *ctx) {
-	u32 total_size = 0;
-	TypeIdx last_t;
-	do {
-		last_t = LAST(ctx->ts);
-		total_size += getTypeSize(last_t);
-		--ctx->ts.len;
-	} while(last_t != TypeBrace);
-	return total_size;
+TypeCount getCountInsideBrace(Context *ctx) {
+	TypeCount c = {0};
+	FOR_REVERSE(i, ctx->ts.len) {
+		TypeIdx t = ctx->ts.items[i];
+		if(t == TypeBrace) break;
+		c.count += 1;
+		c.size += getTypeSize(t);
+	}
+	return c;
 }
 
 // TODO: Rename this to evalToken
@@ -643,12 +659,34 @@ void evalToken(Context *ctx, u32 pc) {
 		default:
 			printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 			logQuit();
+		case TokDecl: {
+			ComptimeData raw_data = getComptimeDataAt(ctx, pc);
+			assert(raw_data.len == sizeof(StringView));
+			StringView variable_name = *(StringView*)raw_data.ptr;
+			TypeIdx t = LAST(ctx->ts);
+
+			Variable *var = getVariablePtr(ctx, variable_name);
+			assert(t == var->t);
+			SIZED_POP(var->value_ptr, getTypeSize(t));
+			var->defined = true;
+			printf("Setting the value of `%.*s`\n", SVA(variable_name));
+		} break;
 		case TokStar: {
 			TypeIdx t; POP(t);
 			TypeIdx ptr_t = pointerOf(t); PUSH(ptr_t);
 		} break;
 		case TokWord: {
 			Variable var = getVariable(ctx, getTokenString(ctx, tok));
+			if(tl.items[var.t].tag != TypeFunction && !var.defined) {
+				logToken(LogError, tok, "Using a runtime variable at comptime.");
+				logQuit();
+			}
+			if(tl.items[var.t].tag == TypeType) {
+				TypeIdx t;
+				memcpy(&t, var.value_ptr, getTypeSize(TypeType));
+				PUSH(t);
+				break;
+			}
 			if(tl.items[var.t].tag != TypeFunction) todo();
 			FnSignature sig = tl.items[var.t].Function;
 			printf("Calling function %.*s\n", SVA(var.name));
@@ -665,6 +703,7 @@ void evalToken(Context *ctx, u32 pc) {
 							Type t = tl.items[t_idx];
 							switch(t.tag) {
 								default: todo();
+								case TypePointer: append(&arg_types, tmp, &ffi_type_pointer); break;
 							}
 						break;
 #define X_MACRO(type, _, ffi) case type: append(&arg_types, tmp, &ffi); break;
@@ -699,8 +738,7 @@ void evalToken(Context *ctx, u32 pc) {
 				out_size += getTypeSize(t);
 			}
 			void *rvalue = allocT(tmp, u8, out_size);
-			char *test = "this is a test\n";
-			ffi_call(&cif, fn_ptr, NULL, (void**)&test);
+			ffi_call(&cif, fn_ptr, rvalue, avalues.items);
 			SIZED_PUSH(rvalue, out_size);
 
 			dlclose(dl);
@@ -797,9 +835,9 @@ void evalToken(Context *ctx, u32 pc) {
 		break;
 		case TokPrintComptimeStack:
 		case TokCloseBrace:
-			u32 ts_len = ctx->ts.len;
-			u8 *ptr = ctx->stack - popUntilBrace(ctx);
-			u32 count = ts_len - ctx->ts.len - 1; // Excluding brace type
+			TypeCount c = getCountInsideBrace(ctx);
+			u8 *ptr = ctx->stack - c.size;
+			u32 count = c.count;
 			PUSH(ptr);
 			PUSH(count);
 		break;
@@ -991,6 +1029,7 @@ void typecheck(Context *ctx) {
 				switch(t.tag) {
 					default: todo();
 					case TypeNone: todo(); // report error
+					case TypeType: append(&ctx->tc.out_types, ctx->gpa, TypeType);
 					case TypeFunction:
 						FnSignature sig = t.Function;
 						for(usize j = 0; j < sig.arg_types.len; ++j) {
@@ -1023,7 +1062,7 @@ void typecheck(Context *ctx) {
 				u32 in_count; POP(in_count);
 				out_count -= arg_count; // Double counting...
 				arg_count -= in_count; // Right arrow double-counts the in-types
-				FnSignature *ct_data = allocT(ctx->gpa, FnSignature, 1);
+				FnSignature *ct_data = acreate(ctx->gpa, FnSignature);
 				memset(ct_data, 0, sizeof(*ct_data));
 				ct_data->in_types.len = in_count;
 				ct_data->arg_types.len = arg_count;
@@ -1094,29 +1133,27 @@ void typecheck(Context *ctx) {
 			append(&ctx->tc.out_types, ctx->gpa, AT_REV(ctx->ts, 1));
 		} break;
 			case TokDrop: {
+				if(ctx->ts.len == 0) {
+					logToken(LogError, tok, "Can not drop in an empty stack.");
+					logQuit();
+				}
 				append(&ctx->tc.in_types, ctx->gpa, LAST(ctx->ts));
 			} break;
 			case TokOpenBrace: append(&ctx->tc.out_types, ctx->gpa, TypeBrace); break;
 			case TokCloseBrace: {
-				u32 ts_len = ctx->ts.len;
-				popUntilBrace(ctx);
-				u32 count = ts_len - ctx->ts.len - 1; // Excluding brace type
-				if(ts_len <= ctx->ts.len) {
-					logToken(LogError, tok, "Can not infer type of empty array");
-					logQuit();
-				}
-				ctx->ts.len = ts_len;
+				TypeCount c = getCountInsideBrace(ctx);
 				TypeIdx first_type = AT_REV(ctx->ts, 0);
-				for(u32 j = 1; j < count; ++j) {
+				for(u32 j = 1; j < c.count; ++j) {
 					TypeIdx cur_type = AT_REV(ctx->ts, j);
 					if(cur_type != first_type) {
 						logToken(LogError, tok, "When creating an array, expected element of type `%s`, but found an element of type `%s`", getTypeString(first_type), getTypeString(cur_type));
 						logQuit();
 					}
 				}
+				append(&ctx->tc.in_types, ctx->gpa, TypeBrace);
+				for(u32 j = 0; j < c.count; ++j) append(&ctx->tc.in_types, ctx->gpa, first_type);
 				append(&ctx->tc.out_types, ctx->gpa, TypeBrace);
-				for(u32 j = 0; j < count; ++j)
-					append(&ctx->tc.out_types, ctx->gpa, first_type);
+				for(u32 j = 0; j < c.count; ++j) append(&ctx->tc.out_types, ctx->gpa, first_type);
 				append(&ctx->tc.out_types, ctx->gpa, pointerOf(first_type));
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
 			} break;
@@ -1125,8 +1162,13 @@ void typecheck(Context *ctx) {
 				TypeIdx t = LAST(ctx->ts);
 				u32 len; POP(len);
 				char *ptr; POP(ptr);
-				ctx->p.items[i].kind = TokNop;
 				registerVariable(ctx, ptr, len, t, i);
+				append(&ctx->tc.in_types, ctx->gpa, t);
+				StringView *ct_data = acreate(ctx->gpa, StringView);
+				ct_data->ptr = dupe(ctx->gpa, len, ptr);
+				ct_data->len = len;
+				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
+				emplace(&ctx->comptime_data, ctx->gpa, .ptr = (u8*)ct_data, .len = sizeof(*ct_data));
 			} break;
 			case TokTypeAnnotation:
 				usize last_len = ctx->ct_tc.out_types.len;

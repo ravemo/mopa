@@ -396,7 +396,6 @@ typedef enum { \
 	ffi_type_uint64, \
 	ffi_type_float, \
 	ffi_type_double, \
-	ffi_type_pointer, \
 }
 #define TYPES_X_sized \
 X_MACRO(TypeVoid, 0, ffi_type_void) \
@@ -410,7 +409,6 @@ X_MACRO(TypeU32, 4, ffi_type_uint32) \
 X_MACRO(TypeU64, 8, ffi_type_uint64) \
 X_MACRO(TypeF32, 4, ffi_type_float) \
 X_MACRO(TypeF64, 8, ffi_type_double) \
-X_MACRO(TypePointer, 8, ffi_type_pointer) \
 
 #define TYPES_sized \
 TypeVoid, 0, ffi_type_void; \
@@ -424,7 +422,6 @@ TypeU32, 4, ffi_type_uint32; \
 TypeU64, 8, ffi_type_uint64; \
 TypeF32, 4, ffi_type_float; \
 TypeF64, 8, ffi_type_double; \
-TypePointer, 8, ffi_type_pointer; \
 
 #define TYPES_X_macro_args \
 X_MACRO(none, "none", TypeNone) \

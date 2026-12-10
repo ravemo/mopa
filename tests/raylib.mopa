@@ -1,10 +1,11 @@
 `Color { u8 u8 u8 u8 } struct let
+`ClearBackground void -> Color -> void fn : extern
 
+/*
 `InitWindow i32 i32 u8* -> void -> void fn : extern
 `SetTargetFPS i32 -> void -> void fn : extern
 `WindowShouldClose void -> void -> bool fn : extern
 `BeginDrawing void -> void -> void fn : extern
-`ClearBackground void -> Color -> void fn : extern
 `DrawText void -> u8* i32 i32 i32 Color -> void fn : extern
 `EndDrawing void -> void -> void fn : extern
 `CloseWindow void -> void -> void fn : extern
@@ -18,3 +19,4 @@
 	EndDrawing
 while
 CloseWindow
+*/
