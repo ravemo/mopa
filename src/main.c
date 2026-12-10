@@ -409,10 +409,12 @@ u32 getRangeCount(Range r) {
 	return r.end - r.start;
 }
 
-#define PUSH(x) do { \
-	memcpy(ctx->stack, &(x), sizeof(x)); \
-	ctx->stack += sizeof(x); \
+
+#define SIZED_PUSH(ptr, size) do { \
+	memcpy(ctx->stack, ptr, size); \
+	ctx->stack += size; \
 } while(0);
+#define PUSH(x) SIZED_PUSH(&(x), sizeof(x))
 
 #define POP(x) do { \
 	ctx->stack -= sizeof(x); \
@@ -651,11 +653,9 @@ void evalToken(Context *ctx, u32 pc) {
 		case TokDupn: {
 			u32 type_size = getTypeSize(LAST(ctx->ts));
 			u32 dupe_count = getRangeCount(ctx->tc.out_types_range.items[pc]);
-			// PUSH with dynamic size
 			u8 *duped_ptr = ctx->stack - type_size;
 			for(u32 i = 0; i < dupe_count-1; ++i) {
-				memcpy(ctx->stack, duped_ptr, type_size);
-				ctx->stack += type_size;
+				SIZED_PUSH(duped_ptr, type_size);
 			}
 		} break;
 		case TokSwap: {
@@ -688,9 +688,7 @@ void evalToken(Context *ctx, u32 pc) {
 			PUSH(ptr);
 			PUSH(len);
 			PUSH(idx);
-			// PUSH with dynamic size
-			memcpy(ctx->stack, elem_pos, elem_size);
-			ctx->stack += elem_size;
+			SIZED_PUSH(elem_pos, elem_size);
 		} break;
 
 		case TokOpenBrace:
@@ -700,9 +698,7 @@ void evalToken(Context *ctx, u32 pc) {
 			u32 elem_size = getTypeSize(ctx->tc.out_types.items[ctx->tc.out_types_range.items[pc].start]);
 			ComptimeData data = getComptimeDataAt(ctx, pc);
 			assert(data.len == elem_size);
-			// PUSH with dynamic size
-			memcpy(ctx->stack, data.ptr, data.len);
-			ctx->stack += data.len;
+			SIZED_PUSH(data.ptr, data.len);
 		break;
 		case TokPrintComptimeStack:
 		case TokCloseBrace:
