@@ -73,6 +73,13 @@ int find(char needle, const char* heap, int len, int start) {
 	for(i = start; i < len && heap[i] != needle; ++i);
 	return i;
 }
+bool hasUnescapedComma(const char* heap, int i) {
+	if(heap[i] != ',') return false;
+	if(i == 0) return true;
+	if(heap[i-1] != '\\') return true;
+	if(i == 1) return false;
+	return heap[i-2] == '\\';
+}
 int findDelimiter(const char* heap, int len, int start) {
 	int i;
 	bool open_quotes = false;
@@ -85,7 +92,7 @@ int findDelimiter(const char* heap, int len, int start) {
 			else if(heap[i] == '}') --open_braces;
 			else if(heap[i] == '(') ++open_parens;
 			else if(heap[i] == ')') --open_parens;
-			else if(heap[i] == ',' && !open_braces && !open_parens) break;
+			else if(hasUnescapedComma(heap, i) && !open_braces && !open_parens) break;
 		}
 	}
 	return i;
@@ -104,7 +111,7 @@ int findClosingParens(const char* heap, int len, int start) {
 int findEntryStart(const char* heap, int len, int start) {
 	int i;
 	for(i = start; i < len; ++i)
-		if(heap[i] != ' ' && heap[i] != '\t' && heap[i] != ',') break;
+		if(heap[i] != ' ' && heap[i] != '\t' && !hasUnescapedComma(heap, i)) break;
 	return i;
 }
 int trimSpacesAtEnd(const char* heap, int end, int start) {

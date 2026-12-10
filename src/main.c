@@ -262,29 +262,33 @@ typedef struct {
 } Range;
 typedef Array(Range) RangeArray;
 
-typedef enum {
-	// TODO: #type_table, #tl_duplicate_code: These base types will be used for pushing into
-	// tl. To avoid duplicate code, put this into a table and use x-macros
-	TypeNone,
-	TypeVoid,
-	TypeType,
-	TypeBool,
-	TypeI8,
-	TypeI32,
-	TypeI64,
-	TypeU8,
-	TypeU32,
-	TypeU64,
-	TypeF32,
-	TypeF64,
-	TypeSymbol,
+// TODO: ffi_type_* is just a struct, recreate them from other info
+CREATE_TABLE_TYPES(
+	-,     const char*,  enum,     u32,  ffi_type,    statement@X,   statement@X
+	-,     string,       TypeIdx,  size, ffi_types,   sized,         macro_args
+	---
+	none,     "\0", Type\p0,  0, -,                   -,             \0\, \1\, \2
+	void,     "\0", Type\p0,  0, ffi_type_void,       \2\, \3\, \4,  \0\, \1\, \2
+	type,     "\0", Type\p0,  4, ffi_type_uint32,     \2\, \3\, \4,  \0\, \1\, \2
+	bool,     "\0", Type\p0,  1, ffi_type_uint8,      \2\, \3\, \4,  \0\, \1\, \2
+	i8,       "\0", Type\p0,  1, ffi_type_sint8,      \2\, \3\, \4,  \0\, \1\, \2
+	i32,      "\0", Type\p0,  4, ffi_type_sint32,     \2\, \3\, \4,  \0\, \1\, \2
+	i64,      "\0", Type\p0,  8, ffi_type_sint64,     \2\, \3\, \4,  \0\, \1\, \2
+	u8,       "\0", Type\p0,  1, ffi_type_uint8,      \2\, \3\, \4,  \0\, \1\, \2
+	u32,      "\0", Type\p0,  4, ffi_type_uint32,     \2\, \3\, \4,  \0\, \1\, \2
+	u64,      "\0", Type\p0,  8, ffi_type_uint64,     \2\, \3\, \4,  \0\, \1\, \2
+	f32,      "\0", Type\p0,  4, ffi_type_float,      \2\, \3\, \4,  \0\, \1\, \2
+	f64,      "\0", Type\p0,  8, ffi_type_double,     \2\, \3\, \4,  \0\, \1\, \2
+	pointer,  NULL, Type\p0,  8, ffi_type_pointer,    \2\, \3\, \4,  \0\, \1\, \2
 	// After this we have composite types, so tl[idx] does not necessarily give a type of the same tag
+// TODO: Remove this, just use string
+	symbol,   "\0", Type\p0, 12, -,                   -,             \0\, \1\, \2
+	function, NULL, Type\p0,  -, -,                   -,             \0\, \1\, \2
+	struct,   NULL, Type\p0,  -, -,                   -,             \0\, \1\, \2
+)
 
-	TypePointer,
-	TypeFunction,
-	TypeStruct,
-} TypeIdx;
-
+const char* type_strings[] = TYPES_string;
+ 
 typedef Array(TypeIdx) TypeIdxArray;
 
 typedef struct {
@@ -463,27 +467,15 @@ char readEscapedChar(const char *ptr, u32 *pos, u32 len) {
 
 
 u32 getTypeSize(TypeIdx tidx) {
-	// TODO: #type_table
 	switch(tidx) {
 		default:
 			Type t = tl.items[tidx];
 			switch(t.tag) {
 				default: todo();
-				case TypePointer: return 8;
 			}
-		case TypeNone: return 0; break;
-		case TypeVoid: return 0; break;
-		case TypeType: return 4; break;
-		case TypeBool: return 1; break;
-		case TypeI8: return 1; break;
-		case TypeI32: return 4; break;
-		case TypeI64: return 8; break;
-		case TypeU8: return 1; break;
-		case TypeU32: return 4; break;
-		case TypeU64: return 8; break;
-		case TypeF32: return 4; break;
-		case TypeF64: return 8; break;
-		case TypeSymbol: return 8+4; break;
+#define X_MACRO(type, size, _) case type: return size; break;
+			TYPES_X_sized
+#undef X_MACRO
 	}
 }
 
@@ -511,7 +503,7 @@ TypeCount getTypeCount(TypecheckInfo *tc, u32 start, u32 end) {
 	return c;
 }
 
-char* getTypeString(TypeIdx tidx);
+const char* getTypeString(TypeIdx tidx);
 char* printTypeList(char *buf, TypeIdx *ptr, u32 len) {
 	if(len == 1) {
 		buf += sprintf(buf, "%s", getTypeString(ptr[0]));
@@ -526,22 +518,10 @@ char* printTypeList(char *buf, TypeIdx *ptr, u32 len) {
 	return buf;
 }
 
-char* getTypeString(TypeIdx tidx) {
+const char* getTypeString(TypeIdx tidx) {
 	Type t = tl.items[tidx];
 	switch(t.tag) {
-		case TypeNone: return "none"; break;
-		case TypeVoid: return "void"; break;
-		case TypeType: return "type"; break;
-		case TypeBool: return "bool"; break;
-		case TypeI8: return "i8"; break;
-		case TypeI32: return "i32"; break;
-		case TypeI64: return "i64"; break;
-		case TypeU8: return "u8"; break;
-		case TypeU32: return "u32"; break;
-		case TypeU64: return "u64"; break;
-		case TypeF32: return "f32"; break;
-		case TypeF64: return "f64"; break;
-		case TypeSymbol: return "symbol"; break;
+		default: assert(type_strings[t.tag]); return type_strings[t.tag];
 		case TypePointer: return tprint("pointer to %s", getTypeString(t.Pointer)); break;
 		case TypeFunction:
 			FnSignature fn = t.Function;
@@ -559,17 +539,9 @@ char* getTypeString(TypeIdx tidx) {
 }
 
 TypeIdx typeFromString(const char *str, u32 len) {
-		if(viewEql(span("type"), (StringView){.ptr = str, .len = len})) return TypeType;
-		if(viewEql(span("void"), (StringView){.ptr = str, .len = len})) return TypeVoid;
-		if(viewEql(span("bool"), (StringView){.ptr = str, .len = len})) return TypeBool;
-		if(viewEql(span("i8"), (StringView){.ptr = str, .len = len})) return TypeI8;
-		if(viewEql(span("i32"), (StringView){.ptr = str, .len = len})) return TypeI32;
-		if(viewEql(span("i64"), (StringView){.ptr = str, .len = len})) return TypeI64;
-		if(viewEql(span("u8"), (StringView){.ptr = str, .len = len})) return TypeU8;
-		if(viewEql(span("u32"), (StringView){.ptr = str, .len = len})) return TypeU32;
-		if(viewEql(span("u64"), (StringView){.ptr = str, .len = len})) return TypeU64;
-		if(viewEql(span("f32"), (StringView){.ptr = str, .len = len})) return TypeF32;
-		if(viewEql(span("f64"), (StringView){.ptr = str, .len = len})) return TypeF64;
+#define X_MACRO(name, string, type) if(viewEql(span(string), (StringView){.ptr = str, .len = len})) return type;
+	TYPES_X_macro_args
+#undef X_MACRO
 		todo();
 }
 
@@ -683,20 +655,11 @@ void evalToken(Context *ctx, u32 pc) {
 							Type t = tl.items[t_idx];
 							switch(t.tag) {
 								default: todo();
-								case TypePointer: append(&arg_types, tmp, &ffi_type_pointer) break;
 							}
 						break;
-						case TypeVoid: append(&arg_types, tmp, &ffi_type_void); break;
-						case TypeI8: append(&arg_types, tmp, &ffi_type_sint8); break;
-						case TypeI32: append(&arg_types, tmp, &ffi_type_sint32); break;
-						case TypeI64: append(&arg_types, tmp, &ffi_type_sint64); break;
-						case TypeBool:
-						case TypeU8: append(&arg_types, tmp, &ffi_type_uint8); break;
-						case TypeType:
-						case TypeU32: append(&arg_types, tmp, &ffi_type_uint32); break;
-						case TypeU64: append(&arg_types, tmp, &ffi_type_uint64); break;
-						case TypeF32: append(&arg_types, tmp, &ffi_type_float); break;
-						case TypeF64: append(&arg_types, tmp, &ffi_type_double); break;
+#define X_MACRO(type, _, ffi) case type: append(&arg_types, tmp, &ffi); break;
+	TYPES_X_sized
+#undef X_MACRO
 					}
 					u32 cur_size = getTypeSize(t_idx);
 					ptr -= cur_size;
@@ -1256,20 +1219,7 @@ int main(int argc, char** argv) {
 		ctx.code = span(readFileContents(argv[1]));
 	}
 
-	// #tl_duplicate_code
-	append(&tl, ctx.gpa, (Type) {.tag = TypeNone});
-	append(&tl, ctx.gpa, (Type) {.tag = TypeVoid});
-	append(&tl, ctx.gpa, (Type) {.tag = TypeType});
-	append(&tl, ctx.gpa, (Type) {.tag = TypeBool});
-	append(&tl, ctx.gpa, (Type) {.tag = TypeI8});
-	append(&tl, ctx.gpa, (Type) {.tag = TypeI32});
-	append(&tl, ctx.gpa, (Type) {.tag = TypeI64});
-	append(&tl, ctx.gpa, (Type) {.tag = TypeU8});
-	append(&tl, ctx.gpa, (Type) {.tag = TypeU32});
-	append(&tl, ctx.gpa, (Type) {.tag = TypeU64});
-	append(&tl, ctx.gpa, (Type) {.tag = TypeF32});
-	append(&tl, ctx.gpa, (Type) {.tag = TypeF64});
-	append(&tl, ctx.gpa, (Type) {.tag = TypeSymbol});
+	for(u32 i = 0; i < TypeSymbol; ++i) append(&tl, ctx.gpa, (Type) {.tag = i});
 
 	ctx.p = lexAndParse(ctx.gpa, ctx.code);
 
