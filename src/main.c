@@ -828,10 +828,10 @@ u32 evalNTypes(Context *ctx, u32 n, u32 pos, TypeIdxArray *out_types) {
 				assert(t < tl.len);
 				append(out_types, ctx->gpa, t);
 			}
-			deficit += in_range.end - in_range.start;
 		} else {
 			deficit -= out_range.end - out_range.start;
 		}
+		deficit += in_range.end - in_range.start;
 		if(deficit == 0 && out_types->len - out_starting_len >= n) break;
 	}
 	REVERSE_ARRAY(out_types, out_starting_len, out_types->len);
