@@ -1,0 +1,4 @@
+`InitWindow void -> i32 i32 u8* -> void fn : extern
+`CloseWindow void -> void -> void fn : extern
+800_i32 600 c"Window name" InitWindow
+CloseWindow

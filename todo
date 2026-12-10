@@ -8,7 +8,9 @@ Implement automated testing
 Remove print and print_i32 function, use print_stack instead
 Implement named struct fields
 Implement extern function with variadic argument
->Implement extern function usage with libffi
+>Implement while loop
+Implement extern function usage with libffi
+Parse pointers properly
 Implement C string literal
 Implement extern function parsing
 Implement struct declaration

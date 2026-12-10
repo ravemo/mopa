@@ -104,6 +104,7 @@ int buildMain() {
 	cmd[cmd_len++] = "-o";
 	cmd[cmd_len++] = "build/mopa";
 	cmd[cmd_len++] = "-lm";
+	cmd[cmd_len++] = "-lffi";
 	int status = execCommand("gcc", cmd);
 	printf("Finished building project. (%d)\n\n", status);
 	return status;
