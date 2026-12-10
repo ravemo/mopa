@@ -357,6 +357,8 @@ typedef struct {
 	TypeIdxArray ts; // ts = type stack
 	TypeIdxArray ct_ts;
 
+	Array(u32) stack_debug;
+
 	Array(u32) open_brace_pos;
 	Array(ComptimeData) comptime_data;
 
@@ -413,14 +415,17 @@ u32 getRangeCount(Range r) {
 #define SIZED_PUSH(ptr, size) do { \
 	memcpy(ctx->stack, ptr, size); \
 	ctx->stack += size; \
+	append(&ctx->stack_debug, ctx->gpa, __LINE__); \
 } while(0);
 #define PUSH(x) SIZED_PUSH(&(x), sizeof(x))
 
-#define POP(x) do { \
-	ctx->stack -= sizeof(x); \
+#define SIZED_POP(ptr, size) do { \
+	ctx->stack -= size; \
 	assert(ctx->stack >= ctx->stack_bot); \
-	memcpy(&x, ctx->stack, sizeof(x)); \
+	memcpy(ptr, ctx->stack, size); \
+	pop(&ctx->stack_debug); \
 } while(0);
+#define POP(x) SIZED_POP(&(x), sizeof(x))
 char debug_buf[4096];
 char* printStack(Context *ctx) {
 	int len = 0;
@@ -561,6 +566,22 @@ TypeIdx typeFromString(const char *str, u32 len) {
 		todo();
 }
 
+void reportStack(Context *ctx) {
+	printf("Entire stack: %s\n", printStack(ctx));
+	u32 pos = 0;
+	for(usize i = 0; i < ctx->ts.len; ++i) {
+		TypeIdx t = ctx->ts.items[i];
+		printf("%s: ", getTypeString(t));
+		for(usize j = pos; j < pos+getTypeSize(t); ++j) {
+			printf("%02x ", (int)ctx->stack_bot[j]);
+		}
+		pos += getTypeSize(t);
+		printf("\n");
+	}
+	printf("---\n");
+}
+
+
 void updateTypeStack(Allocator gpa, TypeIdxArray *stack, TypecheckInfo info, Range in_range, Range out_range) {
 	u32 in_count = getRangeCount(in_range);
 	for(u32 i = 0; i < in_count; ++i) {
@@ -674,6 +695,7 @@ void evalToken(Context *ctx, u32 pc) {
 			u32 drop_size = getTypeSize(LAST(ctx->ts));
 			ctx->stack -= drop_size;
 			assert(ctx->stack >= ctx->stack_bot);
+			pop(&ctx->stack_debug);
 		} break;
 		case TokIndex: {
 			u32 idx, len; u8 *ptr;
@@ -943,10 +965,7 @@ void typecheck(Context *ctx) {
 				u32 type_size = getTypeSize(last_type);
 				// TODO: Create a proper allocator (maybe a linear one?) for comptime data
 				u8 *ct_data = allocT(ctx->gpa, u8, type_size);
-
-				ctx->stack -= type_size;
-				assert(ctx->stack >= ctx->stack_bot);
-				memcpy(ct_data, ctx->stack, type_size);
+				SIZED_POP(ct_data, type_size);
 
 				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
 				emplace(&ctx->comptime_data, ctx->gpa, .ptr = ct_data, .len = type_size);
@@ -1102,6 +1121,7 @@ void typecheck(Context *ctx) {
 		updateTypeStack(ctx->gpa, &ctx->ct_ts, ctx->ct_tc, LAST(ctx->ct_tc.in_types_range), LAST(ctx->ct_tc.out_types_range));
 	}
 	ctx->stack_bot = ctx->stack; // TODO clear it properly
+	ctx->stack_debug.len = 0;
 	ctx->ts.len = 0;
 }
 
