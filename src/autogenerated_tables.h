@@ -344,7 +344,7 @@ typedef enum { \
 	TokElse \
 } TokenKind; \
 
-#define TYPES_ROW_COUNT 16
+#define TYPES_ROW_COUNT 17
 #define TYPES_string \
 (const char*[TYPES_ROW_COUNT]) { \
 	"none", \
@@ -360,6 +360,7 @@ typedef enum { \
 	"f32", \
 	"f64", \
 	NULL, \
+	"brace", \
 	"symbol", \
 	NULL, \
 	NULL \
@@ -379,6 +380,7 @@ typedef enum { \
 	4, \
 	8, \
 	8, \
+	0, \
 	12, \
 }
 #define TYPES_ffi_types \
@@ -438,6 +440,7 @@ X_MACRO(u64, "u64", TypeU64) \
 X_MACRO(f32, "f32", TypeF32) \
 X_MACRO(f64, "f64", TypeF64) \
 X_MACRO(pointer, NULL, TypePointer) \
+X_MACRO(brace, "brace", TypeBrace) \
 X_MACRO(symbol, "symbol", TypeSymbol) \
 X_MACRO(function, NULL, TypeFunction) \
 X_MACRO(struct, NULL, TypeStruct) \
@@ -456,6 +459,7 @@ u64, "u64", TypeU64; \
 f32, "f32", TypeF32; \
 f64, "f64", TypeF64; \
 pointer, NULL, TypePointer; \
+brace, "brace", TypeBrace; \
 symbol, "symbol", TypeSymbol; \
 function, NULL, TypeFunction; \
 struct, NULL, TypeStruct; \
@@ -475,6 +479,7 @@ typedef enum { \
 	TypeF32, \
 	TypeF64, \
 	TypePointer, \
+	TypeBrace, \
 	TypeSymbol, \
 	TypeFunction, \
 	TypeStruct \

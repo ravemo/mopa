@@ -280,6 +280,7 @@ CREATE_TABLE_TYPES(
 	f32,      "\0", Type\p0,  4, ffi_type_float,      \2\, \3\, \4,  \0\, \1\, \2
 	f64,      "\0", Type\p0,  8, ffi_type_double,     \2\, \3\, \4,  \0\, \1\, \2
 	pointer,  NULL, Type\p0,  8, ffi_type_pointer,    \2\, \3\, \4,  \0\, \1\, \2
+	brace,    "\0", Type\p0,  0, -,                   -,             \0\, \1\, \2
 	// After this we have composite types, so tl[idx] does not necessarily give a type of the same tag
 // TODO: Remove this, just use string
 	symbol,   "\0", Type\p0, 12, -,                   -,             \0\, \1\, \2
@@ -288,7 +289,6 @@ CREATE_TABLE_TYPES(
 )
 
 const char* type_strings[] = TYPES_string;
- 
 typedef Array(TypeIdx) TypeIdxArray;
 
 typedef struct {
@@ -366,7 +366,6 @@ typedef struct {
 
 	Array(u32) stack_debug;
 
-	Array(u32) open_brace_pos;
 	Array(ComptimeData) comptime_data;
 
 	bool enable_runtime_ts_update;
@@ -473,8 +472,9 @@ u32 getTypeSize(TypeIdx tidx) {
 			switch(t.tag) {
 				default: todo();
 			}
-#define X_MACRO(type, size, _) case type: return size; break;
-			TYPES_X_sized
+		case TypeBrace: return 0;
+#define X_MACRO(type, size, _) case type: return size;
+		TYPES_X_sized
 #undef X_MACRO
 	}
 }
@@ -625,6 +625,16 @@ Variable getVariable(Context *ctx, StringView name) {
 	return var;
 }
 
+u32 popUntilBrace(Context *ctx) {
+	u32 total_size = 0;
+	TypeIdx last_t;
+	do {
+		last_t = LAST(ctx->ts);
+		total_size += getTypeSize(last_t);
+		--ctx->ts.len;
+	} while(last_t != TypeBrace);
+	return total_size;
+}
 
 // TODO: Rename this to evalToken
 void evalToken(Context *ctx, u32 pc) {
@@ -689,7 +699,8 @@ void evalToken(Context *ctx, u32 pc) {
 				out_size += getTypeSize(t);
 			}
 			void *rvalue = allocT(tmp, u8, out_size);
-			ffi_call(&cif, fn_ptr, rvalue, avalues.items);
+			char *test = "this is a test\n";
+			ffi_call(&cif, fn_ptr, NULL, (void**)&test);
 			SIZED_PUSH(rvalue, out_size);
 
 			dlclose(dl);
@@ -777,9 +788,7 @@ void evalToken(Context *ctx, u32 pc) {
 			SIZED_PUSH(elem_pos, elem_size);
 		} break;
 
-		case TokOpenBrace:
-			append(&ctx->open_brace_pos, ctx->gpa, pc);
-		break;
+		case TokOpenBrace: break;
 		case TokPull:
 			u32 elem_size = getTypeSize(ctx->tc.out_types.items[ctx->tc.out_types_range.items[pc].start]);
 			ComptimeData data = getComptimeDataAt(ctx, pc);
@@ -788,11 +797,11 @@ void evalToken(Context *ctx, u32 pc) {
 		break;
 		case TokPrintComptimeStack:
 		case TokCloseBrace:
-			u32 open_pos = pop(&ctx->open_brace_pos);
-			TypeCount c = getTypeCount(&ctx->tc, open_pos, pc);
-			u8* ptr = ctx->stack - c.size;
+			u32 ts_len = ctx->ts.len;
+			u8 *ptr = ctx->stack - popUntilBrace(ctx);
+			u32 count = ts_len - ctx->ts.len - 1; // Excluding brace type
 			PUSH(ptr);
-			PUSH(c.count);
+			PUSH(count);
 		break;
 
 		case TokNumber: {
@@ -1087,25 +1096,27 @@ void typecheck(Context *ctx) {
 			case TokDrop: {
 				append(&ctx->tc.in_types, ctx->gpa, LAST(ctx->ts));
 			} break;
-			case TokOpenBrace: {
-				append(&ctx->open_brace_pos, ctx->gpa, i);
-			} break;
+			case TokOpenBrace: append(&ctx->tc.out_types, ctx->gpa, TypeBrace); break;
 			case TokCloseBrace: {
-				u32 open_pos = pop(&ctx->open_brace_pos);
-				// TODO: Is it really correct to allow for tokens inside an array to consume elements produced outside of it?
-				TypeCount c = getTypeCount(&ctx->tc, open_pos, i);
-				if(c.count <= 0) {
+				u32 ts_len = ctx->ts.len;
+				popUntilBrace(ctx);
+				u32 count = ts_len - ctx->ts.len - 1; // Excluding brace type
+				if(ts_len <= ctx->ts.len) {
 					logToken(LogError, tok, "Can not infer type of empty array");
 					logQuit();
 				}
+				ctx->ts.len = ts_len;
 				TypeIdx first_type = AT_REV(ctx->ts, 0);
-				for(u32 j = 1; j < c.count; ++j) {
+				for(u32 j = 1; j < count; ++j) {
 					TypeIdx cur_type = AT_REV(ctx->ts, j);
 					if(cur_type != first_type) {
 						logToken(LogError, tok, "When creating an array, expected element of type `%s`, but found an element of type `%s`", getTypeString(first_type), getTypeString(cur_type));
 						logQuit();
 					}
 				}
+				append(&ctx->tc.out_types, ctx->gpa, TypeBrace);
+				for(u32 j = 0; j < count; ++j)
+					append(&ctx->tc.out_types, ctx->gpa, first_type);
 				append(&ctx->tc.out_types, ctx->gpa, pointerOf(first_type));
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
 			} break;
@@ -1219,7 +1230,7 @@ int main(int argc, char** argv) {
 		ctx.code = span(readFileContents(argv[1]));
 	}
 
-	for(u32 i = 0; i < TypeSymbol; ++i) append(&tl, ctx.gpa, (Type) {.tag = i});
+	for(u32 i = 0; i < TypeSymbol; ++i) append(&tl, leak, (Type) {.tag = i});
 
 	ctx.p = lexAndParse(ctx.gpa, ctx.code);
 
