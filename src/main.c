@@ -122,6 +122,7 @@ void vlogToken(LogLevel lvl, Token tok, const char* fmt, va_list args) {
 	(void)tok;
 	// TODO: Take context as argument so I don't have to pass the code all the time
 	// TODO: Implement this properly
+	printf("%d: ", tok.pos);
 	vprintf(fmt, args);
 	printf("\n");
 }
@@ -588,14 +589,29 @@ void reportStack(Context *ctx) {
 }
 
 
-void updateTypeStack(Allocator gpa, TypeIdxArray *stack, TypecheckInfo info, Range in_range, Range out_range) {
+void updateTypeStack(Context *ctx, TypeIdxArray *stack, TypecheckInfo info, Range in_range, Range out_range, u32 pc) {
 	u32 in_count = getRangeCount(in_range);
 	for(u32 i = 0; i < in_count; ++i) {
-		assert(AT_REV(*stack, in_count-i-1) == info.in_types.items[in_range.start + i]);
+		TypeIdx expected = info.in_types.items[in_range.start + i];
+		TypeIdx found = AT_REV(*stack, in_count-i-1);
+		if(found != expected) {
+			Token tok = ctx->p.items[pc];
+			logToken(LogError, tok, "Expected type `%s` at %dth position, found `%s`", getTypeString(expected), i, getTypeString(found));
+			printf("Current stack:\n");
+			for(u32 j = 0; j < stack->len; ++j) {
+				printf("\t%s\n", getTypeString(stack->items[j]));
+			}
+			printf("Expecting:\n");
+			for(u32 j = in_range.start; j < in_range.end; ++j) {
+				printf("\t%s\n", getTypeString(info.in_types.items[j]));
+			}
+			printf("\n");
+			logQuit();
+		}
 	}
 	stack->len -= in_count;
 	for(u32 i = out_range.start; i < out_range.end; ++i)
-		append(stack, gpa, info.out_types.items[i]);
+		append(stack, ctx->gpa, info.out_types.items[i]);
 }
 
 void registerVariable(Context *ctx, char *ptr, u32 len, TypeIdx t, u32 pc) {
@@ -919,7 +935,7 @@ void evalToken(Context *ctx, u32 pc) {
 	if(ctx->enable_runtime_ts_update) {
 		Range in_range = ctx->tc.in_types_range.items[pc];
 		Range out_range = ctx->tc.out_types_range.items[pc];
-		updateTypeStack(ctx->gpa, &ctx->ts, ctx->tc, in_range, out_range);
+		updateTypeStack(ctx, &ctx->ts, ctx->tc, in_range, out_range, pc);
 	}
 }
 
@@ -1054,8 +1070,8 @@ void typecheck(Context *ctx) {
 			} break;
 			case TokStruct: {
 				TypeIdx type_pointer_t = pointerOf(TypeType);
-				append(&ctx->tc.in_types, ctx->gpa, TypeU32);
 				append(&ctx->tc.in_types, ctx->gpa, type_pointer_t);
+				append(&ctx->tc.in_types, ctx->gpa, TypeU32);
 				append(&ctx->tc.out_types, ctx->gpa, TypeType);
 			} break;
 			case TokPull: {
@@ -1216,8 +1232,8 @@ void typecheck(Context *ctx) {
 		append(&ctx->ct_tc.in_types_range, ctx->gpa, (Range){last_ct_in_len, ctx->ct_tc.in_types.len});
 		append(&ctx->ct_tc.out_types_range, ctx->gpa, (Range){last_ct_out_len, ctx->ct_tc.out_types.len});
 
-		updateTypeStack(ctx->gpa, &ctx->ts, ctx->tc, LAST(ctx->tc.in_types_range), LAST(ctx->tc.out_types_range));
-		updateTypeStack(ctx->gpa, &ctx->ct_ts, ctx->ct_tc, LAST(ctx->ct_tc.in_types_range), LAST(ctx->ct_tc.out_types_range));
+		updateTypeStack(ctx, &ctx->ts, ctx->tc, LAST(ctx->tc.in_types_range), LAST(ctx->tc.out_types_range), i);
+		updateTypeStack(ctx, &ctx->ct_ts, ctx->ct_tc, LAST(ctx->ct_tc.in_types_range), LAST(ctx->ct_tc.out_types_range), i);
 	}
 	ctx->stack_bot = ctx->stack; // TODO clear it properly
 	ctx->stack_debug.len = 0;
