@@ -104,7 +104,7 @@
 	"xor", \
 	"add", \
 	"sub", \
-	"mul", \
+	"star", \
 	"divmod", \
 	"moddiv", \
 	"mod", \
@@ -332,7 +332,7 @@ typedef enum { \
 	TokXor, \
 	TokAdd, \
 	TokSub, \
-	TokMul, \
+	TokStar, \
 	TokDivmod, \
 	TokModdiv, \
 	TokMod, \

@@ -72,7 +72,7 @@ CREATE_TABLE_TOKENS(
 	xor,                "^",         "\0", Tok\p0,    1, 1, 1,
 	add,                "+",         "\0", Tok\p0,    1, 1, 1,
 	sub,                "-",         "\0", Tok\p0,    1, 1, 1,
-	mul,                "*",         "\0", Tok\p0,    1, 1, 1,
+	star,               "*",         "\0", Tok\p0,    1, 1, 1,
 	divmod,            "/%",         "\0", Tok\p0,    1, 1, 2,
 	moddiv,            "%/",         "\0", Tok\p0,    1, 1, 2,
 	mod,                "%",         "\0", Tok\p0,    2, 0, 1,
@@ -606,7 +606,7 @@ void evalToken(Context *ctx, u32 pc) {
 		default:
 			printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 			logQuit();
-		case TokMul: {
+		case TokStar: {
 			TypeIdx t; POP(t);
 			TypeIdx ptr_t = pointerOf(t); PUSH(ptr_t);
 		} break;
@@ -876,7 +876,7 @@ void typecheck(Context *ctx) {
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
 			break;
-			case TokMul: {
+			case TokStar: {
 				if(LAST(ctx->ts) == TypeType) {
 					append(&ctx->tc.in_types, ctx->gpa, TypeType);
 					append(&ctx->tc.out_types, ctx->gpa, TypeType);
