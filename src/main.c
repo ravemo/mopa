@@ -346,6 +346,10 @@ typedef struct {
 } Variable;
 
 typedef struct {
+	u32 line;
+	u32 pc;
+} DebugInfo;
+typedef struct {
 	u32 parent;
 	u32 start;
 	u32 end;
@@ -366,7 +370,7 @@ typedef struct {
 	TypeIdxArray ts; // ts = type stack
 	TypeIdxArray ct_ts;
 
-	Array(u32) stack_debug;
+	Array(DebugInfo) stack_debug;
 
 	Array(ComptimeData) comptime_data;
 
@@ -427,7 +431,6 @@ u32 getRangeCount(Range r) {
 #define SIZED_PUSH(ptr, size) do { \
 	memcpy(ctx->stack, ptr, size); \
 	ctx->stack += size; \
-	append(&ctx->stack_debug, ctx->gpa, __LINE__); \
 } while(0);
 #define PUSH(x) SIZED_PUSH(&(x), sizeof(x))
 
@@ -435,7 +438,6 @@ u32 getRangeCount(Range r) {
 	ctx->stack -= size; \
 	assert(ctx->stack >= ctx->stack_bot); \
 	memcpy(ptr, ctx->stack, size); \
-	pop(&ctx->stack_debug); \
 } while(0);
 #define POP(x) SIZED_POP(&(x), sizeof(x))
 char debug_buf[4096];
@@ -591,8 +593,11 @@ void updateTypeStack(Context *ctx, TypeIdxArray *stack, TypecheckInfo info, Rang
 		}
 	}
 	stack->len -= in_count;
-	for(u32 i = out_range.start; i < out_range.end; ++i)
+	if(stack == &ctx->ts) ctx->stack_debug.len -= in_count;
+	for(u32 i = out_range.start; i < out_range.end; ++i) {
 		append(stack, ctx->gpa, info.out_types.items[i]);
+		if(stack == &ctx->ts) emplace(&ctx->stack_debug, ctx->gpa, .pc = pc);
+	}
 }
 
 void registerVariable(Context *ctx, char *ptr, u32 len, TypeIdx t, u32 pc) {
@@ -808,7 +813,6 @@ void evalToken(Context *ctx, u32 pc) {
 			u32 drop_size = getTypeSize(LAST(ctx->ts));
 			ctx->stack -= drop_size;
 			assert(ctx->stack >= ctx->stack_bot);
-			pop(&ctx->stack_debug);
 		} break;
 		case TokIndex: {
 			u32 idx, len; u8 *ptr;
@@ -1000,6 +1004,7 @@ bool isNumeric(TypeIdx tidx) {
 // TODO: Make typecheckToken function
 void typecheck(Context *ctx) {
 	for(usize i = 0; i < ctx->p.len; ++i) {
+		assert(ctx->stack_debug.len == ctx->ts.len);
 		Token tok = ctx->p.items[i];
 		// TODO: Maybe this signature (arg, in, out) should be in a struct?
 		u32 last_arg_len = ctx->tc.arg_types.len;
@@ -1176,9 +1181,12 @@ void typecheck(Context *ctx) {
 				usize last_ts_len = ctx->ts.len;
 				ctx->enable_runtime_ts_update = true;
 				u32 token_count = evalNTypes(ctx, 1, i, &ctx->ct_tc.out_types);
+				assert(ctx->stack_debug.len == ctx->ts.len);
 				ctx->enable_runtime_ts_update = false;
 				ctx->ts.len = last_ts_len;
 				ctx->ts.len -= ctx->ct_tc.out_types.len - last_len;
+				ctx->stack_debug.len = last_ts_len;
+				ctx->stack_debug.len -= ctx->ct_tc.out_types.len - last_len;
 				for(usize j = i-token_count; j <= i; ++j) {
 					// TODO: It would be possible to remove some types from tc.out_types itself
 					ctx->tc.out_types_range.items[j].end = ctx->tc.out_types_range.items[j].start;
