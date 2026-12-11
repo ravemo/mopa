@@ -788,7 +788,7 @@ void evalToken(Context *ctx, u32 pc) {
 			u32 type_size = getTypeSize(LAST(ctx->ts));
 			u32 dupe_count = getRangeCount(ctx->tc.out_types_range.items[pc]);
 			u8 *duped_ptr = ctx->stack - type_size;
-			for(u32 i = 0; i < dupe_count-1; ++i) {
+			for(u32 i = 0; i < dupe_count; ++i) {
 				SIZED_PUSH(duped_ptr, type_size);
 			}
 		} break;
@@ -833,7 +833,7 @@ void evalToken(Context *ctx, u32 pc) {
 			assert(data.len == elem_size);
 			SIZED_PUSH(data.ptr, data.len);
 		break;
-		case TokPrintComptimeStack:
+		case TokPrintComptimeStack: break;
 		case TokCloseBrace:
 			TypeCount c = getCountInsideBrace(ctx);
 			u8 *ptr = ctx->stack - c.size;
@@ -1173,9 +1173,11 @@ void typecheck(Context *ctx) {
 			} break;
 			case TokTypeAnnotation:
 				usize last_len = ctx->ct_tc.out_types.len;
+				usize last_ts_len = ctx->ts.len;
 				ctx->enable_runtime_ts_update = true;
 				u32 token_count = evalNTypes(ctx, 1, i, &ctx->ct_tc.out_types);
 				ctx->enable_runtime_ts_update = false;
+				ctx->ts.len = last_ts_len;
 				ctx->ts.len -= ctx->ct_tc.out_types.len - last_len;
 				for(usize j = i-token_count; j <= i; ++j) {
 					// TODO: It would be possible to remove some types from tc.out_types itself
