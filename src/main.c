@@ -13,87 +13,82 @@
 }
 #define todo() _todo(__FILE__, __LINE__)
 
-// TODO: Is param_count, in_count and out_count really needed?
-// Specially param_count.
 CREATE_TABLE_TOKENS(
-	-,          const char*,  const char*, enum,      u32,         u32,      u32,
-	-,               string,         desc, TokenKind, param_count, in_count, out_count,
+	-,          const char*,  const char*, enum,
+	-,               string,         desc, TokenKind,
 	---
-	none,              NULL,         "\0", Tok\p0,    0, 0, 0,
-	nop,               "nop",        "\0", Tok\p0,    0, 0, 0,
-	symbol,            NULL,         "\0", Tok\p0,    0, 0, 1,
-	word,              NULL,         "\0", Tok\p0,    0, 0, 0, // counts depend on what it is...
-	number,            NULL,         "\0", Tok\p0,    0, 0, 1,
-	string,            NULL,         "\0", Tok\p0,    0, 0, 2,
-	c string,          NULL,         "\0", Tok\p0,    0, 0, 1,
+	none,              NULL,         "\0", Tok\p0,
+	nop,               "nop",        "\0", Tok\p0,
+	symbol,            NULL,         "\0", Tok\p0,
+	word,              NULL,         "\0", Tok\p0,
+	number,            NULL,         "\0", Tok\p0,
+	string,            NULL,         "\0", Tok\p0,
+	c string,          NULL,         "\0", Tok\p0,
 
-	decl,              "let",        "\0", Tok\p0,   0, 2, 0,
-	fn,                "\0",         "\0", Tok\p0,   0, 0, 0,
-	extern,            "\0",         "\0", Tok\p0,   0, 0, 0,
-	type annotation,   ":",          "\0", Tok\p0,   0, 1, 0,
+	decl,              "let",        "\0", Tok\p0,
+	fn,                "\0",         "\0", Tok\p0,
+	extern,            "\0",         "\0", Tok\p0,
+	type annotation,   ":",          "\0", Tok\p0,
 // -> operator: counts how many types of the previous type exists and pushes it to comptime.
-	right arrow,       "->",         "\0", Tok\p0,   0, 0, 0,
-	struct,            "struct",     "\0", Tok\p0,   0, 2, 0, // at least 2, but can be arbitrarily many since we will a static array
+	right arrow,       "->",         "\0", Tok\p0,
+	struct,            "struct",     "\0", Tok\p0,
 
 	// builtin types
 	// Should this really be here?
-	void,    "\0", "\0", Tok\p0, 0, 0, 1,
-	bool,    "\0", "\0", Tok\p0, 0, 0, 1,
-	i8,      "\0", "\0", Tok\p0, 0, 0, 1,
-	i32,     "\0", "\0", Tok\p0, 0, 0, 1,
-	i64,     "\0", "\0", Tok\p0, 0, 0, 1,
-	u8,      "\0", "\0", Tok\p0, 0, 0, 1,
-	u32,     "\0", "\0", Tok\p0, 0, 0, 1,
-	u64,     "\0", "\0", Tok\p0, 0, 0, 1,
-	f32,     "\0", "\0", Tok\p0, 0, 0, 1,
-	f64,     "\0", "\0", Tok\p0, 0, 0, 1,
-	type,    "\0", "\0", Tok\p0, 0, 0, 1,
+	void,    "\0", "\0", Tok\p0,
+	bool,    "\0", "\0", Tok\p0,
+	i8,      "\0", "\0", Tok\p0,
+	i32,     "\0", "\0", Tok\p0,
+	i64,     "\0", "\0", Tok\p0,
+	u8,      "\0", "\0", Tok\p0,
+	u32,     "\0", "\0", Tok\p0,
+	u64,     "\0", "\0", Tok\p0,
+	f32,     "\0", "\0", Tok\p0,
+	f64,     "\0", "\0", Tok\p0,
+	type,    "\0", "\0", Tok\p0,
 
 	// builtin functions
-	print stack,          "\s0",        "\0", Tok\p0,    1, 0, 0,
-	print comptime stack, "\s0",        "\0", Tok\p0,    1, 0, 0,
+	print stack,          "\s0",        "\0", Tok\p0,
+	print comptime stack, "\s0",        "\0", Tok\p0,
 	// Should this really be here?
-	print,             "\s0",        "\0", Tok\p0,    1, 0, 0,
+	print,             "\s0",        "\0", Tok\p0,
 	// TODO: Remove this
-	print i32,         "\s0",        "\0", Tok\p0,    1, 0, 0,
-	swap,              "\s0",        "\0", Tok\p0,    0, 1, 1,
-	push,              "\s0",        "\0", Tok\p0,    1, 1, 0,
-	drop,              "\s0",        "\0", Tok\p0,    0, 1, 0,
-	dupn,              "\s0",        "\0", Tok\p0,    1, 0, 0, // out depends on comptime constant
-	pull,              "\s0",        "\0", Tok\p0,    0, 0, 1,
+	print i32,         "\s0",        "\0", Tok\p0,
+	swap,              "\s0",        "\0", Tok\p0,
+	push,              "\s0",        "\0", Tok\p0,
+	drop,              "\s0",        "\0", Tok\p0,
+	dupn,              "\s0",        "\0", Tok\p0,
+	pull,              "\s0",        "\0", Tok\p0,
 
 	// logic and arithmetic operators
-	and,               "\0",         "\0", Tok\p0,    1, 1, 1,
-	or,                "\0",         "\0", Tok\p0,    1, 1, 1,
-	eq,                "==",         "\0", Tok\p0,    2, 0, 1
-	ne,                "!=",         "\0", Tok\p0,    2, 0, 1
-	lt,                 "<",         "\0", Tok\p0,    2, 0, 1
-	gt,                 ">",         "\0", Tok\p0,    2, 0, 1
-	le,                "<=",         "\0", Tok\p0,    2, 0, 1
-	ge,                ">=",         "\0", Tok\p0,    2, 0, 1
-	xor,                "^",         "\0", Tok\p0,    1, 1, 1,
-	add,                "+",         "\0", Tok\p0,    1, 1, 1,
-	sub,                "-",         "\0", Tok\p0,    1, 1, 1,
-	star,               "*",         "\0", Tok\p0,    1, 1, 1,
-	divmod,            "/%",         "\0", Tok\p0,    1, 1, 2,
-	moddiv,            "%/",         "\0", Tok\p0,    1, 1, 2,
-	mod,                "%",         "\0", Tok\p0,    2, 0, 1,
-	div,                "/",         "\0", Tok\p0,    2, 0, 1,
+	and,               "\0",         "\0", Tok\p0,
+	or,                "\0",         "\0", Tok\p0,
+	eq,                "==",         "\0", Tok\p0,
+	ne,                "!=",         "\0", Tok\p0,
+	lt,                 "<",         "\0", Tok\p0,
+	gt,                 ">",         "\0", Tok\p0,
+	le,                "<=",         "\0", Tok\p0,
+	ge,                ">=",         "\0", Tok\p0,
+	xor,                "^",         "\0", Tok\p0,
+	add,                "+",         "\0", Tok\p0,
+	sub,                "-",         "\0", Tok\p0,
+	star,               "*",         "\0", Tok\p0,
+	divmod,            "/%",         "\0", Tok\p0,
+	moddiv,            "%/",         "\0", Tok\p0,
+	mod,                "%",         "\0", Tok\p0,
+	div,                "/",         "\0", Tok\p0,
 
-	open brace,         "{",         "\0", Tok\p0,    0, 0, 0,
-	close brace,        "}",         "\0", Tok\p0,    0, 0, 2,
-	index,             "[]",         "\0", Tok\p0,    0, 0, 2,
+	open brace,         "{",         "\0", Tok\p0,
+	close brace,        "}",         "\0", Tok\p0,
+	index,             "[]",         "\0", Tok\p0,
 
 	// control flow
-	if,                "\0",         "\0", Tok\p0,    0, 1, 0,
-	else,              "\0",         "\0", Tok\p0,    0, 0, 0,
+	if,                "\0",         "\0", Tok\p0,
+	else,              "\0",         "\0", Tok\p0,
 )
 
 const char* token_strings[] = TOKENS_string;
 const char* token_descs[] = TOKENS_desc;
-u32	token_param_count[] = TOKENS_param_count;
-u32	token_in_count[] = TOKENS_in_count;
-u32	token_out_count[] = TOKENS_out_count;
 
 typedef struct {
 	TokenKind kind;
