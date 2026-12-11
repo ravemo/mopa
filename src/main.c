@@ -24,6 +24,7 @@ CREATE_TABLE_TOKENS(
 	number,            NULL,         "\0", Tok\p0,
 	string,            NULL,         "\0", Tok\p0,
 	c string,          NULL,         "\0", Tok\p0,
+	code,              NULL,         "\0", Tok\p0,
 
 	decl,              "let",        "\0", Tok\p0,
 	fn,                "\0",         "\0", Tok\p0,
@@ -130,6 +131,10 @@ void logToken(LogLevel lvl, Token tok, const char* fmt, ...) {
 
 [[noreturn]] void logQuit() { exit(1); }
 
+bool isBraceACodeBrace(StringView code, u32 pos) {
+	return pos < code.len-1 && code.ptr[pos+1] == '{';
+}
+
 Program lexAndParse(Allocator gpa, StringView code) {
 	Program p = {0};
 
@@ -222,6 +227,23 @@ handle_default_case:
 					}
 				}
 				tok.kind = TokString;
+			break;
+			case '{':
+				if(!isBraceACodeBrace(code, i)) goto handle_default_case;
+				u32 opened_code_braces = 1;
+				for(end = i+2; end < code.len; ++end) {
+					if(code.ptr[end] == '{' && isBraceACodeBrace(code, end)) {
+						opened_code_braces += 1;
+					}
+					if(code.ptr[end] == '}' && end < code.len-1 && code.ptr[end+1] == '}') {
+						opened_code_braces -= 1;
+						if(opened_code_braces == 0) {
+							end += 2;
+							break;
+						}
+					}
+				}
+				tok.kind = TokCode;
 			break;
 			case '`':
 				for(end = i+1; end < code.len; ++end)
@@ -561,7 +583,7 @@ void reportStack(Context *ctx) {
 			printf("%02x ", (int)ctx->stack_bot[j]);
 		}
 		pos += getTypeSize(t);
-		printf("\n");
+		printf("| at pc %d\n", ctx->stack_debug.items[i].pc);
 	}
 	printf("---\n");
 }
@@ -782,7 +804,8 @@ void evalToken(Context *ctx, u32 pc) {
 			PUSH(new_idx);
 		} break;
 		case TokPrintStack:
-			printf("Runtime stack: %s\n", printStack(ctx));
+			//printf("Runtime stack: %s\n", printStack(ctx));
+			reportStack(ctx);
 		break;
 		case TokDupn: {
 			u32 type_size = getTypeSize(LAST(ctx->ts));
@@ -913,6 +936,20 @@ void evalToken(Context *ctx, u32 pc) {
 			PUSH(unescaped_string.ptr);
 			PUSH(len);
 		} break;
+		case TokCode: {
+			// TODO: Remove code duplication between this, TokString and TokCSTring
+			// TODO: pre-allocate all memory instead of appending in a loop
+			Array(char) unescaped_string = {0};
+			u32 len = tok.len - 4;
+			u32 j = 0;
+			while(j < len) {
+				char c = readEscapedChar(ctx->code.ptr + tok.pos + 2, &j, len);
+				append(&unescaped_string, ctx->gpa, c);
+			}
+			len = unescaped_string.len;
+			PUSH(unescaped_string.ptr);
+			PUSH(len);
+		} break;
 		case TokPrintI32: {
 			u32 num; POP(num);
 			printf("%d\n", num);
@@ -1025,6 +1062,10 @@ void typecheck(Context *ctx) {
 			} break;
 			case TokWord: {
 				Variable var = getVariable(ctx, getTokenString(ctx, tok));
+				if(var.t == 0) {
+					logToken(LogError, tok, "Unrecognized word: %.*s", SVA(getTokenString(ctx, tok)));
+					logQuit();
+				}
 				Type t = tl.items[var.t];
 				switch(t.tag) {
 					default: todo();
@@ -1082,8 +1123,7 @@ void typecheck(Context *ctx) {
 			case TokStruct: {
 				u32 field_count;
 				for(field_count = 0; AT_REV(ctx->ts, field_count) == TypeType; ++field_count);
-				for(u32 j = 0; j < field_count; ++j)
-					append(&ctx->tc.in_types, ctx->gpa, TypeType);
+				for(u32 j = 0; j < field_count; ++j) append(&ctx->tc.in_types, ctx->gpa, TypeType);
 				append(&ctx->tc.out_types, ctx->gpa, TypeType);
 			} break;
 			case TokPull: {
@@ -1223,6 +1263,7 @@ void typecheck(Context *ctx) {
 			case TokCString:
 				append(&ctx->tc.out_types, ctx->gpa, pointerOf(TypeU8));
 			break;
+			case TokCode:
 			case TokString:
 				append(&ctx->tc.out_types, ctx->gpa, pointerOf(TypeU8));
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);

@@ -1,22 +1,21 @@
 `Color u8 u8 u8 u8 struct let :
-`ClearBackground void -> Color -> void fn : extern
-
-/*
+print_comptime_stack print_stack
 `InitWindow i32 i32 u8* -> void -> void fn : extern
+print_comptime_stack print_stack
 `SetTargetFPS i32 -> void -> void fn : extern
 `WindowShouldClose void -> void -> bool fn : extern
 `BeginDrawing void -> void -> void fn : extern
+`ClearBackground void -> Color -> void fn : extern
 `DrawText void -> u8* i32 i32 i32 Color -> void fn : extern
 `EndDrawing void -> void -> void fn : extern
 `CloseWindow void -> void -> void fn : extern
 
 800_i32 600 c"Window name" InitWindow
-60 SetTargetFPS
-"WindowShouldClose not" do
+60_i32 SetTargetFPS
+{{ WindowShouldClose not }} do
 	BeginDrawing
 	RAYWHITE ClearBackground
 	c"Congrats! You created your first window!" 190 200 20 LIGHTGRAY DrawText
 	EndDrawing
 while
 CloseWindow
-*/
