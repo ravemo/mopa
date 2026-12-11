@@ -86,6 +86,7 @@ CREATE_TABLE_TOKENS(
 	// control flow
 	if,                "\0",         "\0", Tok\p0,
 	else,              "\0",         "\0", Tok\p0,
+	do,                "\0",         "\0", Tok\p0,
 )
 
 const char* token_strings[] = TOKENS_string;
@@ -936,20 +937,7 @@ void evalToken(Context *ctx, u32 pc) {
 			PUSH(unescaped_string.ptr);
 			PUSH(len);
 		} break;
-		case TokCode: {
-			// TODO: Remove code duplication between this, TokString and TokCSTring
-			// TODO: pre-allocate all memory instead of appending in a loop
-			Array(char) unescaped_string = {0};
-			u32 len = tok.len - 4;
-			u32 j = 0;
-			while(j < len) {
-				char c = readEscapedChar(ctx->code.ptr + tok.pos + 2, &j, len);
-				append(&unescaped_string, ctx->gpa, c);
-			}
-			len = unescaped_string.len;
-			PUSH(unescaped_string.ptr);
-			PUSH(len);
-		} break;
+		case TokCode: break;
 		case TokPrintI32: {
 			u32 num; POP(num);
 			printf("%d\n", num);
@@ -1052,6 +1040,16 @@ void typecheck(Context *ctx) {
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
 			break;
+			case TokDo: {
+				append(&ctx->ct_tc.in_types, ctx->gpa, pointerOf(TypeU8));
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeU32);
+				u32 len; POP(len);
+				char* ptr; POP(ptr);
+				Allocator tmp = initArena(); // TODO: init outside etc
+				Program new_tokens = lexAndParse(tmp, (StringView) {.ptr = ptr, .len = len});
+				insertArray(&ctx->p, ctx->gpa, i+1, new_tokens);
+				deinitArena(tmp);
+			} break;
 			case TokStar: {
 				if(LAST(ctx->ts) == TypeType) {
 					append(&ctx->tc.in_types, ctx->gpa, TypeType);
@@ -1263,7 +1261,14 @@ void typecheck(Context *ctx) {
 			case TokCString:
 				append(&ctx->tc.out_types, ctx->gpa, pointerOf(TypeU8));
 			break;
-			case TokCode:
+			case TokCode: {
+				const char *ptr = ctx->code.ptr + tok.pos + 2;
+				u32 len = tok.len - 4;
+				PUSH(ptr);
+				PUSH(len);
+				append(&ctx->ct_tc.out_types, ctx->gpa, pointerOf(TypeU8));
+				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
+			} break;
 			case TokString:
 				append(&ctx->tc.out_types, ctx->gpa, pointerOf(TypeU8));
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
