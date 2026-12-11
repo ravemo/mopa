@@ -1,7 +1,7 @@
 `Color u8 u8 u8 u8 struct let :
 
-`RAYWHITE 245_u8 245 245 255 Color .{} let
-`LIGHTGRAY 200_u8 200 200 255 Color .{} let
+`RAYWHITE Color : 245_u8 245 245 255 .{} let
+`LIGHTGRAY Color : 200_u8 200 200 255 .{} let
 
 
 `InitWindow i32 i32 u8* -> void -> void fn : extern
@@ -15,10 +15,10 @@
 
 800_i32 600 c"Window name" InitWindow
 60_i32 SetTargetFPS
-{{ print_comptime_stack }} do
+pc WindowShouldClose not do
 	BeginDrawing
 	RAYWHITE ClearBackground
-	c"Congrats! You created your first window!" 190 200 20 LIGHTGRAY DrawText
+	c"Congrats! You created your first window!" 190_i32 200 20 LIGHTGRAY DrawText
 	EndDrawing
 while
 CloseWindow

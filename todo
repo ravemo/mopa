@@ -9,7 +9,9 @@ Remove print and print_i32 function, use print_stack instead
 Implement named struct fields
 Implement extern function with variadic argument
 Implement while loop
->Fix two consecutive extern function declaration not parsing properly
+Implement comptime value inference
+>Implement type inference
+Fix two consecutive extern function declaration not parsing properly
 Implement extern function usage with libffi
 Parse pointers properly
 Implement C string literal

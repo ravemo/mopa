@@ -82,6 +82,7 @@ CREATE_TABLE_TOKENS(
 	open brace,         "{",         "\0", Tok\p0,
 	close brace,        "}",         "\0", Tok\p0,
 	index,             "[]",         "\0", Tok\p0,
+	constructor,      ".{}",         "\0", Tok\p0,
 
 	// control flow
 	if,                "\0",         "\0", Tok\p0,
@@ -494,6 +495,14 @@ u32 getTypeSize(TypeIdx tidx) {
 			switch(t.tag) {
 				case TypePointer: return 8;
 				case TypeFunction: return 0;
+				case TypeStruct:
+					Struct st = t.Struct;
+					if(st.field_count == 0) return 0;
+					u32 first_size = getTypeSize(st.fields[0]);
+					for(u32 i = 1; i < st.field_count; ++i) {
+						if(getTypeSize(st.fields[i]) != first_size) todo(); // Solve alignment problem
+					}
+					return first_size * st.field_count;
 				default: todo();
 			}
 		case TypeBrace: return 0;
@@ -1040,6 +1049,20 @@ void typecheck(Context *ctx) {
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
 			break;
+			case TokConstructor: {
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeType);
+				TypeIdx tidx; POP(tidx);
+				Type t = tl.items[tidx];
+				append(&ctx->tc.out_types, ctx->gpa, tidx);
+				if(t.tag != TypeStruct) {
+					logToken(LogError, tok, "Constructor expected struct type, got `%s`.", getTypeString(tidx));
+					logQuit();
+				}
+				Struct st = t.Struct;
+				FOR_REVERSE(j, st.field_count) {
+					append(&ctx->tc.in_types, ctx->gpa, st.fields[j]);
+				}
+			} break;
 			case TokDo: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, pointerOf(TypeU8));
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeU32);
@@ -1068,7 +1091,8 @@ void typecheck(Context *ctx) {
 				switch(t.tag) {
 					default: todo();
 					case TypeNone: todo(); // report error
-					case TypeType: append(&ctx->tc.out_types, ctx->gpa, TypeType);
+					case TypeStruct:
+					case TypeType: append(&ctx->tc.out_types, ctx->gpa, var.t); break;
 					case TypeFunction:
 						FnSignature sig = t.Function;
 						for(usize j = 0; j < sig.arg_types.len; ++j) {
@@ -1198,6 +1222,7 @@ void typecheck(Context *ctx) {
 			} break;
 			case TokDecl: {
 				assert(LAST(ctx->ct_ts) == TypeSymbol);
+				assert(ctx->ts.len > 0);
 				TypeIdx t = LAST(ctx->ts);
 				u32 len; POP(len);
 				char *ptr; POP(ptr);
