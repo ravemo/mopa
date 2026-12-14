@@ -15,6 +15,12 @@
 
 800 600 c"Window name" InitWindow
 60 SetTargetFPS
+// Also another issue: now every instruction can have one additional out type
+// that will have to be modified after it has already set its type range.
+// So this means that either a Range data structure won't be enough, or that we
+// have to update the range of all elements that follows whenever we do this
+// kind of backward editing.
+
 pc // will always push to comptime
 	// since we will be jumping to pc, here we push to runtime stack an index (0)
 	// if we came from before pc or (1) if from the goto
