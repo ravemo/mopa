@@ -82,7 +82,7 @@ CREATE_TABLE_TOKENS(
 	open brace,         "{",         "\0", Tok\p0,
 	close brace,        "}",         "\0", Tok\p0,
 	index,             "[]",         "\0", Tok\p0,
-	constructor,      ".{}",         "\0", Tok\p0,
+	constructor,       "{}",         "\0", Tok\p0,
 
 	// control flow
 	if,                "\0",         "\0", Tok\p0,
