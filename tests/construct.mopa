@@ -1,2 +1,2 @@
-`IVec3 { i32 i32 i32 } struct let :
+`IVec3 i32 i32 i32 struct let :
 `s IVec3 : 1 2 3 .{} let

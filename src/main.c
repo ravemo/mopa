@@ -300,6 +300,7 @@ CREATE_TABLE_TYPES(
 	f64,        "\0",  Type\p0,     8,    ffi_type_double, \2\, \3\, \4, \0\, \1\, \2
 	pointer,    NULL,  Type\p0,     8,                  -,            -, \0\, \1\, \2
 	brace,      "\0",  Type\p0,     0,                  -,            -, \0\, \1\, \2
+	infer,      "\0",  Type\p0,     0,                  -,            -, \0\, \1\, \2
 	// After this we have composite types, so tl[idx] does not necessarily give a type of the same tag
 // TODO: Remove this, just use string
 	symbol,     "\0",  Type\p0,    12,                  -,            -, \0\, \1\, \2
