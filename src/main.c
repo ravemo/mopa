@@ -283,28 +283,28 @@ typedef Array(Range) RangeArray;
 
 // TODO: ffi_type_* is just a struct, recreate them from other info
 CREATE_TABLE_TYPES(
-	-,     const char*,  enum,     u32,  ffi_type,    statement@X,   statement@X
-	-,     string,       TypeIdx,  size, ffi_types,   sized,         macro_args
+	- , const char* , enum    , u32  ,         ffi_type  , statement@X , statement@X
+	- , string      , TypeIdx , size ,         ffi_types , sized       , macro_args
 	---
-	none,     "\0", Type\p0,  0, -,                   -,             \0\, \1\, \2
-	void,     "\0", Type\p0,  0, ffi_type_void,       \2\, \3\, \4,  \0\, \1\, \2
-	type,     "\0", Type\p0,  4, ffi_type_uint32,     \2\, \3\, \4,  \0\, \1\, \2
-	bool,     "\0", Type\p0,  1, ffi_type_uint8,      \2\, \3\, \4,  \0\, \1\, \2
-	i8,       "\0", Type\p0,  1, ffi_type_sint8,      \2\, \3\, \4,  \0\, \1\, \2
-	i32,      "\0", Type\p0,  4, ffi_type_sint32,     \2\, \3\, \4,  \0\, \1\, \2
-	i64,      "\0", Type\p0,  8, ffi_type_sint64,     \2\, \3\, \4,  \0\, \1\, \2
-	u8,       "\0", Type\p0,  1, ffi_type_uint8,      \2\, \3\, \4,  \0\, \1\, \2
-	u32,      "\0", Type\p0,  4, ffi_type_uint32,     \2\, \3\, \4,  \0\, \1\, \2
-	u64,      "\0", Type\p0,  8, ffi_type_uint64,     \2\, \3\, \4,  \0\, \1\, \2
-	f32,      "\0", Type\p0,  4, ffi_type_float,      \2\, \3\, \4,  \0\, \1\, \2
-	f64,      "\0", Type\p0,  8, ffi_type_double,     \2\, \3\, \4,  \0\, \1\, \2
-	pointer,  NULL, Type\p0,  8, -,                   -,             \0\, \1\, \2
-	brace,    "\0", Type\p0,  0, -,                   -,             \0\, \1\, \2
+	none,       "\0",  Type\p0,     0,                  -,            -, \0\, \1\, \2
+	void,       "\0",  Type\p0,     0,      ffi_type_void, \2\, \3\, \4, \0\, \1\, \2
+	type,       "\0",  Type\p0,     4,    ffi_type_uint32, \2\, \3\, \4, \0\, \1\, \2
+	bool,       "\0",  Type\p0,     1,     ffi_type_uint8, \2\, \3\, \4, \0\, \1\, \2
+	i8,         "\0",  Type\p0,     1,     ffi_type_sint8, \2\, \3\, \4, \0\, \1\, \2
+	i32,        "\0",  Type\p0,     4,    ffi_type_sint32, \2\, \3\, \4, \0\, \1\, \2
+	i64,        "\0",  Type\p0,     8,    ffi_type_sint64, \2\, \3\, \4, \0\, \1\, \2
+	u8,         "\0",  Type\p0,     1,     ffi_type_uint8, \2\, \3\, \4, \0\, \1\, \2
+	u32,        "\0",  Type\p0,     4,    ffi_type_uint32, \2\, \3\, \4, \0\, \1\, \2
+	u64,        "\0",  Type\p0,     8,    ffi_type_uint64, \2\, \3\, \4, \0\, \1\, \2
+	f32,        "\0",  Type\p0,     4,     ffi_type_float, \2\, \3\, \4, \0\, \1\, \2
+	f64,        "\0",  Type\p0,     8,    ffi_type_double, \2\, \3\, \4, \0\, \1\, \2
+	pointer,    NULL,  Type\p0,     8,                  -,            -, \0\, \1\, \2
+	brace,      "\0",  Type\p0,     0,                  -,            -, \0\, \1\, \2
 	// After this we have composite types, so tl[idx] does not necessarily give a type of the same tag
 // TODO: Remove this, just use string
-	symbol,   "\0", Type\p0, 12, -,                   -,             \0\, \1\, \2
-	function, NULL, Type\p0,  -, -,                   -,             \0\, \1\, \2
-	struct,   NULL, Type\p0,  -, -,                   -,             \0\, \1\, \2
+	symbol,     "\0",  Type\p0,    12,                  -,            -, \0\, \1\, \2
+	function,   NULL,  Type\p0,     -,                  -,            -, \0\, \1\, \2
+	struct,     NULL,  Type\p0,     -,                  -,            -, \0\, \1\, \2
 )
 
 const char* type_strings[] = TYPES_string;
