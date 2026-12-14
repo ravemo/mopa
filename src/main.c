@@ -300,13 +300,14 @@ CREATE_TABLE_TYPES(
 	f64,        "\0",  Type\p0,     8,    ffi_type_double, \2\, \3\, \4, \0\, \1\, \2
 	pointer,    NULL,  Type\p0,     8,                  -,            -, \0\, \1\, \2
 	brace,      "\0",  Type\p0,     0,                  -,            -, \0\, \1\, \2
-	infer,      "\0",  Type\p0,     0,                  -,            -, \0\, \1\, \2
 	// After this we have composite types, so tl[idx] does not necessarily give a type of the same tag
 // TODO: Remove this, just use string
 	symbol,     "\0",  Type\p0,    12,                  -,            -, \0\, \1\, \2
 	function,   NULL,  Type\p0,     -,                  -,            -, \0\, \1\, \2
 	struct,     NULL,  Type\p0,     -,                  -,            -, \0\, \1\, \2
 )
+
+#define TYPE_INFER_MASK (1 << 31)
 
 const char* type_strings[] = TYPES_string;
 typedef Array(TypeIdx) TypeIdxArray;
@@ -606,18 +607,24 @@ void updateTypeStack(Context *ctx, TypeIdxArray *stack, TypecheckInfo info, Rang
 		TypeIdx expected = info.in_types.items[in_range.start + i];
 		TypeIdx found = AT_REV(*stack, in_count-i-1);
 		if(found != expected) {
-			Token tok = ctx->p.items[pc];
-			logToken(LogError, tok, "Expected type `%s` at %dth position, found `%s`", getTypeString(expected), i, getTypeString(found));
-			printf("Current stack:\n");
-			for(u32 j = 0; j < stack->len; ++j) {
-				printf("\t%s\n", getTypeString(stack->items[j]));
+			if(found | TYPE_INFER_MASK) {
+				info.in_types.items[in_range.start + i] = expected;
+				info.out_types.items[found & ~TYPE_INFER_MASK] = expected;
+				AT_REV(*stack, in_count-i-1) = expected;
+			} else {
+				Token tok = ctx->p.items[pc];
+				logToken(LogError, tok, "Expected type `%s` at %dth position, found `%s`", getTypeString(expected), i, getTypeString(found));
+				printf("Current stack:\n");
+				for(u32 j = 0; j < stack->len; ++j) {
+					printf("\t%s\n", getTypeString(stack->items[j]));
+				}
+				printf("Expecting:\n");
+				for(u32 j = in_range.start; j < in_range.end; ++j) {
+					printf("\t%s\n", getTypeString(info.in_types.items[j]));
+				}
+				printf("\n");
+				logQuit();
 			}
-			printf("Expecting:\n");
-			for(u32 j = in_range.start; j < in_range.end; ++j) {
-				printf("\t%s\n", getTypeString(info.in_types.items[j]));
-			}
-			printf("\n");
-			logQuit();
 		}
 	}
 	stack->len -= in_count;
@@ -1277,11 +1284,8 @@ void typecheck(Context *ctx) {
 						t = cur_type;
 						break;
 					}
-					if(!t) {
-						logToken(LogError, tok, "Can not infer a type for this number.");
-						logQuit();
-					}
 				}
+				if(!t) t = TYPE_INFER_MASK | ctx->tc.out_types.len;
 				append(&ctx->tc.out_types, ctx->gpa, t);
 			} break;
 			case TokCString:

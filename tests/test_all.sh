@@ -18,5 +18,6 @@ test_file "tests/decl.mopa"
 test_file "tests/array.mopa"
 test_file "tests/extern.mopa"
 test_file "tests/struct.mopa"
+test_file "tests/construct.mopa"
 
 
