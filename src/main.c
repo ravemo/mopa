@@ -489,6 +489,16 @@ char readEscapedChar(const char *ptr, u32 *pos, u32 len) {
 	return c;
 }
 
+u32 getTypeSize(TypeIdx tidx);
+
+bool doesStructRequiresAlignment(Struct st) {
+	if(st.field_count == 0) return false;
+	u32 first_size = getTypeSize(st.fields[0]);
+	for(u32 i = 1; i < st.field_count; ++i) {
+		if(getTypeSize(st.fields[i]) != first_size) return true;
+	}
+	return false;
+}
 
 u32 getTypeSize(TypeIdx tidx) {
 	switch(tidx) {
@@ -500,11 +510,8 @@ u32 getTypeSize(TypeIdx tidx) {
 				case TypeStruct:
 					Struct st = t.Struct;
 					if(st.field_count == 0) return 0;
-					u32 first_size = getTypeSize(st.fields[0]);
-					for(u32 i = 1; i < st.field_count; ++i) {
-						if(getTypeSize(st.fields[i]) != first_size) todo(); // Solve alignment problem
-					}
-					return first_size * st.field_count;
+					if(doesStructRequiresAlignment(st)) todo();
+					return getTypeSize(st.fields[0]) * st.field_count;
 				default: todo();
 			}
 		case TypeBrace: return 0;
@@ -699,6 +706,14 @@ void evalToken(Context *ctx, u32 pc) {
 		default:
 			printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 			logQuit();
+		case TokConstructor: {
+			TypeIdx tidx = ctx->tc.out_types.items[ctx->tc.out_types_range.items[pc].start];
+			Type t = tl.items[tidx];
+			assert(t.tag == TypeStruct);
+			Struct st = t.Struct;
+			if(doesStructRequiresAlignment(st)) todo();
+			// else do nothing, because things are already in stack as they should
+		} break;
 		case TokDecl: {
 			ComptimeData raw_data = getComptimeDataAt(ctx, pc);
 			assert(raw_data.len == sizeof(StringView));
