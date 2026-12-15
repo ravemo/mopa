@@ -15,29 +15,29 @@
 
 800 600 c"Window name" InitWindow
 60 SetTargetFPS
-// Also another issue: now every instruction can have one additional out type
-// that will have to be modified after it has already set its type range.
-// So this means that either a Range data structure won't be enough, or that we
-// have to update the range of all elements that follows whenever we do this
-// kind of backward editing.
-
-pc // will always push to comptime
-	// since we will be jumping to pc, here we push to runtime stack an index (0)
-	// if we came from before pc or (1) if from the goto
+push_label // will always push pc to comptime and a incoming jump index at runtime
 	WindowShouldClose not
 	not
-	// TODO: Here is the problem: how do we get the address of end_loop before we
-	// typecheck it? I don't want to create a separate pass for this. The
-	// mechanism should be similar to type inference.
-	end_loop : jeq // if the condition above is false, we skip to end_loop, otherwise we continue
+	`end_loop get_label jnz // if WindowShouldClose == true, we skip to end_loop, otherwise we continue
 
 	BeginDrawing
 	RAYWHITE ClearBackground
 	c"Congrats! You created your first window!" 190 200 20 LIGHTGRAY DrawText
 	EndDrawing
 	drop // we would need something in the body to get rid of the branch pushed by the pc
-	goto // will pop from the pc, we have to ensure the loop body doesn't create any CTV in total
-#end_loop
-1' // end_loop will always push 1 because 0 is impossible with the goto there
-drop // we also have to drop what was pushed by pc/goto
+	goto // will pop from pc pushed by `push_label`, we have to ensure the loop body doesn't create any CTV in total
+`end_loop set_label
+/*
+loop condition is false iff end_loop pushes 1
+How do we get rid of the loop condition here?
+The current stack is
+(start)        : [ cond end_loop ]
+1 ==           : [ cond end_loop 1 is_normal_exit ]
+3 : pickn      : [ end_loop 1 is_normal_exit cond ]
+dup'           : [ end_loop 1 is_normal_exit ]
+==' 1'         : [ end_loop ]
+
+
+*/
+drop // (for end_loop label) 1' would suffice in this case but not in the general case where we have breaks
 CloseWindow
