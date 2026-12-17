@@ -384,6 +384,11 @@ typedef struct {
 } Scope;
 
 typedef struct {
+	StringView name;
+	u32 pc;
+} Label;
+
+typedef struct {
 	Allocator gpa;
 	Program p;
 	StringView code;
@@ -392,6 +397,10 @@ typedef struct {
 	RangeArray compile_segments;
 	u8 *stack_bot;
 	u8 *stack;
+	u8 *label_stack_bot;
+	u8 *label_stack;
+	u8 **push_stack;
+	u8 **pop_stack;
 	TypecheckInfo ct_tc;
 
 	TypeIdxArray ts; // ts = type stack
@@ -404,6 +413,7 @@ typedef struct {
 	bool enable_runtime_ts_update;
 
 	Array(Scope) scopes;
+	Array(Label) labels;
 } Context;
 
 StringView getTokenString(Context *ctx, Token tok) {
@@ -1082,15 +1092,20 @@ void typecheck(Context *ctx) {
 				append(&ctx->tc.in_types, ctx->gpa, TypeBool);
 				append(&ctx->tc.out_types, ctx->gpa, TypeBool);
 			} break;
+			case TokJnz: {
+				todo();
+			} break;
 			case TokGetLabel: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
 				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
 				u32 len; POP(len);
 				char *ptr; POP(ptr);
-				// TODO: Turn this into proper instructions
-				RSET(previous_push_stack, ctx->push_stack, &ctx->label_stack);
-				todo();
-				ASET(&ctx->label_stack, ctx->push_stack, previous_push_stack);
+				StringView name = {.ptr = ptr, .len = len};
+				for(u32 j = 0; j < ctx->labels.len; ++j) {
+					if(!viewEql(name, ctx->labels.items[j].name)) continue;
+					PUSH(ctx->labels.items[j].pc);
+					break;
+				}
 			} break;
 			case TokSetLabel: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
