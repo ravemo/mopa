@@ -1085,7 +1085,12 @@ void typecheck(Context *ctx) {
 			case TokGetLabel: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
 				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
+				u32 len; POP(len);
+				char *ptr; POP(ptr);
+				// TODO: Turn this into proper instructions
+				RSET(previous_push_stack, ctx->push_stack, &ctx->label_stack);
 				todo();
+				ASET(&ctx->label_stack, ctx->push_stack, previous_push_stack);
 			} break;
 			case TokSetLabel: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
