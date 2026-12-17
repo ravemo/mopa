@@ -62,6 +62,7 @@ CREATE_TABLE_TOKENS(
 	pull,              "\s0",        "\0", Tok\p0,
 
 	// logic and arithmetic operators
+	not,               "\0",         "\0", Tok\p0,
 	and,               "\0",         "\0", Tok\p0,
 	or,                "\0",         "\0", Tok\p0,
 	eq,                "==",         "\0", Tok\p0,
@@ -85,9 +86,14 @@ CREATE_TABLE_TOKENS(
 	constructor,       "{}",         "\0", Tok\p0,
 
 	// control flow
-	if,                "\0",         "\0", Tok\p0,
-	else,              "\0",         "\0", Tok\p0,
-	do,                "\0",         "\0", Tok\p0,
+	label,            "\s0",         "\0", Tok\p0,
+	get label,        "\s0",         "\0", Tok\p0,
+	set label,        "\s0",         "\0", Tok\p0,
+	jnz,              "\s0",         "\0", Tok\p0,
+	goto,             "\s0",         "\0", Tok\p0,
+	if,               "\s0",         "\0", Tok\p0,
+	else,             "\s0",         "\0", Tok\p0,
+	do,               "\s0",         "\0", Tok\p0,
 )
 
 const char* token_strings[] = TOKENS_string;
@@ -1072,6 +1078,25 @@ void typecheck(Context *ctx) {
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
 			break;
+			case TokNot: {
+				append(&ctx->tc.in_types, ctx->gpa, TypeBool);
+				append(&ctx->tc.out_types, ctx->gpa, TypeBool);
+			} break;
+			case TokGetLabel: {
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
+				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
+				todo();
+			} break;
+			case TokSetLabel: {
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
+				todo();
+				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
+			} break;
+			case TokLabel: {
+				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
+				u32 pc = i; PUSH(pc);
+				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
+			} break;
 			case TokConstructor: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeType);
 				TypeIdx tidx; POP(tidx);

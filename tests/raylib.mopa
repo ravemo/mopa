@@ -15,7 +15,7 @@
 
 800 600 c"Window name" InitWindow
 60 SetTargetFPS
-push_label // will always push pc to comptime and a incoming jump index at runtime
+label // will always push pc to comptime and a incoming jump index at runtime
 	WindowShouldClose not
 	not
 	`end_loop get_label jnz // if WindowShouldClose == true, we skip to end_loop, otherwise we continue
