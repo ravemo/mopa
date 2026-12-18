@@ -313,7 +313,8 @@ CREATE_TABLE_TYPES(
 	struct,     NULL,  Type\p0,     -,                  -,            -, \0\, \1\, \2
 )
 
-#define TYPE_INFER_MASK (1 << 31)
+#define TYPE_INFER_FLAG (1 << 31)
+#define PATCH_FLAG (1 << 31)
 
 const char* type_strings[] = TYPES_string;
 typedef Array(TypeIdx) TypeIdxArray;
@@ -388,6 +389,13 @@ typedef struct {
 	u32 pc;
 } Label;
 
+typedef Array(u32) U32Array;
+
+typedef struct {
+	StringView id;
+	U32Array ctd_indices;
+} PendingPatch;
+
 typedef struct {
 	Allocator gpa;
 	Program p;
@@ -414,6 +422,7 @@ typedef struct {
 
 	Array(Scope) scopes;
 	Array(Label) labels;
+	Array(PendingPatch) pending_patches;
 } Context;
 
 StringView getTokenString(Context *ctx, Token tok) {
@@ -526,6 +535,10 @@ u32 getTypeSize(TypeIdx tidx) {
 				case TypeStruct:
 					Struct st = t.Struct;
 					if(st.field_count == 0) return 0;
+					// TODO: getTypeSize is called in two different scenarios: one for popping
+					// and another for pushing. To avoid having two separate functions for
+					// getting the type, always push to the stack with the variables properly
+					// aligned.
 					if(doesStructRequiresAlignment(st)) todo();
 					return getTypeSize(st.fields[0]) * st.field_count;
 				default: todo();
@@ -630,9 +643,9 @@ void updateTypeStack(Context *ctx, TypeIdxArray *stack, TypecheckInfo info, Rang
 		TypeIdx expected = info.in_types.items[in_range.start + i];
 		TypeIdx found = AT_REV(*stack, in_count-i-1);
 		if(found != expected) {
-			if(found | TYPE_INFER_MASK) {
+			if(found | TYPE_INFER_FLAG) {
 				info.in_types.items[in_range.start + i] = expected;
-				info.out_types.items[found & ~TYPE_INFER_MASK] = expected;
+				info.out_types.items[found & ~TYPE_INFER_FLAG] = expected;
 				AT_REV(*stack, in_count-i-1) = expected;
 			} else {
 				Token tok = ctx->p.items[pc];
@@ -665,7 +678,7 @@ void registerVariable(Context *ctx, char *ptr, u32 len, TypeIdx t, u32 pc) {
 	printf("Declaring new variable of type `%s`: %.*s\n", getTypeString(t), len, ptr);
 }
 
-ComptimeData getComptimeDataAt(Context *ctx, u32 pc) {
+ComptimeData getRawComptimeData(Context *ctx, u32 pc) {
 	// TODO: Don't do linear search, by following next_token and incrementing a global index we can always
 	// get the correct info in O(1) and assert correctness.
 	assert(ctx->comptime_data.len > 0);
@@ -677,6 +690,13 @@ ComptimeData getComptimeDataAt(Context *ctx, u32 pc) {
 	}
 	return data;
 }
+void *_getComptimeData(Context *ctx, u32 pc, u32 size) {
+	ComptimeData raw_data = getRawComptimeData(ctx, pc);
+	assert(raw_data.len == size);
+	return raw_data.ptr;
+}
+#define getComptimeData(type, ctx, pc) ((type*)_getComptimeData(ctx, pc, sizeof(type)))
+
 
 #define REVERSE_ARRAY(arr, start, end) \
 	for(u32 i = 0; i < ((end) - (start))/2; ++i) { \
@@ -715,13 +735,70 @@ TypeCount getCountInsideBrace(Context *ctx) {
 	return c;
 }
 
+ffi_type *custom_ffi_types;
+u32 custom_ffi_types_count = 0;
+ffi_type *getFfiType(TypeIdx tidx) {
+	switch(tidx) {
+		default:
+			Type t = tl.items[tidx];
+			switch(t.tag) {
+				default: todo();
+				case TypeStruct: {
+					Struct st = t.Struct;
+					ffi_type st_type = {0};
+					ffi_type **st_type_elements = allocT(leak, ffi_type*, st.field_count+1);
+
+					st_type.type = FFI_TYPE_STRUCT;
+					st_type.elements = st_type_elements;
+
+					for (u32 i = 0; i < st.field_count; i++)
+						st_type_elements[i] = getFfiType(st.fields[i]);
+					st_type_elements[st.field_count] = NULL;
+
+					custom_ffi_types[custom_ffi_types_count++] = st_type;
+					return &custom_ffi_types[custom_ffi_types_count-1];
+    }
+				case TypePointer: return &ffi_type_pointer;
+			}
+		break;
+#define X_MACRO(type, _, ffi) case type: return &ffi;
+		TYPES_X_sized
+#undef X_MACRO
+	}
+}
+
 // TODO: Rename this to evalToken
-void evalToken(Context *ctx, u32 pc) {
+u32 evalToken(Context *ctx, u32 pc) {
 	Token tok = ctx->p.items[pc];
+	u32 new_pc = pc+1;
 	switch(tok.kind) {
 		default:
 			printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 			logQuit();
+			case TokNot: {
+				bool x; POP(x);
+				x = !x; PUSH(x);
+			} break;
+			case TokJnz: {
+				bool cond; POP(cond);
+				if(cond) {
+			case TokGoto: {
+				// TODO: We could store the index inside the comptime data of the goto as well.
+				new_pc = *getComptimeData(u32, ctx, pc) + 1;
+				U32Array *incoming_pcs = getComptimeData(U32Array, ctx, new_pc-1);
+				for(usize i = 0; i < incoming_pcs->len; ++i) {
+					if(incoming_pcs->items[i] != pc) continue;
+					u32 incoming_index = i; PUSH(incoming_index);
+					break;
+				}
+			} break;
+				}
+			} break;
+			case TokGetLabel: break;
+			case TokSetLabel:
+			case TokLabel: {
+				u32 idx = 0; PUSH(idx);
+			} break;
 		case TokConstructor: {
 			TypeIdx tidx = ctx->tc.out_types.items[ctx->tc.out_types_range.items[pc].start];
 			Type t = tl.items[tidx];
@@ -731,9 +808,7 @@ void evalToken(Context *ctx, u32 pc) {
 			// else do nothing, because things are already in stack as they should
 		} break;
 		case TokDecl: {
-			ComptimeData raw_data = getComptimeDataAt(ctx, pc);
-			assert(raw_data.len == sizeof(StringView));
-			StringView variable_name = *(StringView*)raw_data.ptr;
+			StringView variable_name = *getComptimeData(StringView, ctx, pc);
 			TypeIdx t = LAST(ctx->ts);
 
 			Variable *var = getVariablePtr(ctx, variable_name);
@@ -748,77 +823,68 @@ void evalToken(Context *ctx, u32 pc) {
 		} break;
 		case TokWord: {
 			Variable var = getVariable(ctx, getTokenString(ctx, tok));
-			if(tl.items[var.t].tag != TypeFunction && !var.defined) {
+			Type t = tl.items[var.t];
+			if(t.tag != TypeFunction && !var.defined) {
 				logToken(LogError, tok, "Using a runtime variable at comptime.");
 				logQuit();
 			}
-			if(tl.items[var.t].tag == TypeType) {
-				TypeIdx t;
-				memcpy(&t, var.value_ptr, getTypeSize(TypeType));
-				PUSH(t);
+			switch(t.tag) {
+				default: todo();
+				case TypeStruct:
+				case TypeType:
+					SIZED_PUSH(var.value_ptr, getTypeSize(var.t));
 				break;
-			}
-			if(tl.items[var.t].tag != TypeFunction) todo();
-			FnSignature sig = tl.items[var.t].Function;
-			printf("Calling function %.*s\n", SVA(var.name));
-			Allocator tmp = initArena(); // BLOCK: Create an evalToken arena that is reset every call instead
-			Array(void*) avalues = {0};
-			Array(ffi_type*) arg_types = {0};
-			u8* ptr = ctx->stack;
-			TypeIdxArray sig_arrays[2] = {sig.in_types, sig.arg_types};
-			for(int k = 0; k < 2; ++k) {
-				FOR_REVERSE(i, sig_arrays[k].len) {
-					TypeIdx t_idx = sig_arrays[k].items[i];
-					switch(t_idx) {
-						default:
-							Type t = tl.items[t_idx];
-							switch(t.tag) {
-								default: todo();
-								case TypePointer: append(&arg_types, tmp, &ffi_type_pointer); break;
-							}
-						break;
-#define X_MACRO(type, _, ffi) case type: append(&arg_types, tmp, &ffi); break;
-	TYPES_X_sized
-#undef X_MACRO
+				case TypeFunction: {
+					FnSignature sig = t.Function;
+					printf("Calling function %.*s\n", SVA(var.name));
+					Allocator tmp = initArena(); // BLOCK: Create an evalToken arena that is reset every call instead
+					Array(void*) avalues = {0};
+					Array(ffi_type*) arg_types = {0};
+					u8* ptr = ctx->stack;
+					TypeIdxArray sig_arrays[2] = {sig.in_types, sig.arg_types};
+					for(int k = 0; k < 2; ++k) {
+						FOR_REVERSE(i, sig_arrays[k].len) {
+							TypeIdx t_idx = sig_arrays[k].items[i];
+							append(&arg_types, tmp, getFfiType(sig_arrays[k].items[i]));
+							u32 cur_size = getTypeSize(t_idx);
+							ptr -= cur_size;
+							append(&avalues, tmp, ptr);
+						}
 					}
-					u32 cur_size = getTypeSize(t_idx);
-					ptr -= cur_size;
-					append(&avalues, tmp, ptr);
-				}
-			}
-			REVERSE_ARRAY(&arg_types, 0, arg_types.len);
-			REVERSE_ARRAY(&avalues, 0, avalues.len);
-			ffi_type ret_type = {0};
-			if(sig.out_types.len == 0) ret_type = ffi_type_void;
-			else todo(); // BLOCK
-			// TODO: Keep it open for the entirety of the compiler
-			void *dl = dlopen(NULL, RTLD_NOW);
-			void *fn_ptr = dlsym(dl, tprint("%.*s", SVA(var.name)));
-			if (!fn_ptr) {
-				fprintf(stderr, "Symbol not found: %s\n", dlerror());
-				logQuit();
-			}
+					REVERSE_ARRAY(&arg_types, 0, arg_types.len);
+					REVERSE_ARRAY(&avalues, 0, avalues.len);
+					ffi_type ret_type = {0};
+					if(sig.out_types.len == 0) ret_type = ffi_type_void;
+					else if(sig.out_types.len == 1) ret_type = *getFfiType(sig.out_types.items[0]);
+					else todo();
+					// TODO: Keep it open for the entirety of the compiler
+					void *dl = dlopen(NULL, RTLD_NOW);
+					void *fn_ptr = dlsym(dl, tprint("%.*s", SVA(var.name)));
+					if (!fn_ptr) {
+						fprintf(stderr, "Symbol not found: %s\n", dlerror());
+						logQuit();
+					}
 
-			ffi_cif cif = {0};
-			ffi_status status = ffi_prep_cif(&cif, FFI_DEFAULT_ABI, arg_types.len, &ret_type, arg_types.items);
-			assert(status == FFI_OK);
+					ffi_cif cif = {0};
+					ffi_status status = ffi_prep_cif(&cif, FFI_DEFAULT_ABI, arg_types.len, &ret_type, arg_types.items);
+					assert(status == FFI_OK);
 
-			u32 out_size = 0;
-			for(u32 i = 0; i < sig.out_types.len; ++i) {
-				TypeIdx t = sig.out_types.items[i];
-				out_size += getTypeSize(t);
+					u32 out_size = 0;
+					for(u32 i = 0; i < sig.out_types.len; ++i) {
+						TypeIdx out_t = sig.out_types.items[i];
+						out_size += getTypeSize(out_t);
+					}
+					void *rvalue = allocT(tmp, u8, out_size);
+					ffi_call(&cif, fn_ptr, rvalue, avalues.items);
+					SIZED_PUSH(rvalue, out_size);
+
+					dlclose(dl);
+					deinitArena(tmp);
+				} break;
 			}
-			void *rvalue = allocT(tmp, u8, out_size);
-			ffi_call(&cif, fn_ptr, rvalue, avalues.items);
-			SIZED_PUSH(rvalue, out_size);
-
-			dlclose(dl);
-			deinitArena(tmp);
 		} break;
 		case TokFn: {
-			ComptimeData raw_data = getComptimeDataAt(ctx, pc);
-			assert(raw_data.len == sizeof(FnSignature));
-			FnSignature signature = *(FnSignature*)raw_data.ptr;
+			FnSignature signature = *getComptimeData(FnSignature, ctx, pc);
 			RSET(in_count, signature.in_types.len, 0);
 			RSET(arg_count, signature.arg_types.len, 0);
 			RSET(out_count, signature.out_types.len, 0);
@@ -900,7 +966,7 @@ void evalToken(Context *ctx, u32 pc) {
 		case TokOpenBrace: break;
 		case TokPull:
 			u32 elem_size = getTypeSize(ctx->tc.out_types.items[ctx->tc.out_types_range.items[pc].start]);
-			ComptimeData data = getComptimeDataAt(ctx, pc);
+			ComptimeData data = getRawComptimeData(ctx, pc);
 			assert(data.len == elem_size);
 			SIZED_PUSH(data.ptr, data.len);
 		break;
@@ -1019,6 +1085,7 @@ void evalToken(Context *ctx, u32 pc) {
 		Range out_range = ctx->tc.out_types_range.items[pc];
 		updateTypeStack(ctx, &ctx->ts, ctx->tc, in_range, out_range, pc);
 	}
+	return new_pc;
 }
 
 // evaluates the minimal number of tokens so that at least n elements are pushed into the stack
@@ -1092,8 +1159,20 @@ void typecheck(Context *ctx) {
 				append(&ctx->tc.in_types, ctx->gpa, TypeBool);
 				append(&ctx->tc.out_types, ctx->gpa, TypeBool);
 			} break;
+			case TokGoto: {
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeU32);
+			} break;
 			case TokJnz: {
-				todo();
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
+				u32 pc; POP(pc);
+				u32 *ct_data = acreate(ctx->gpa, u32);
+				*ct_data = pc;
+				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
+				emplace(&ctx->comptime_data, ctx->gpa, .ptr = (u8*)ct_data, .len = sizeof(*ct_data));
+				if(pc & PATCH_FLAG) {
+					append(&ctx->pending_patches.items[pc & ~PATCH_FLAG].ctd_indices, ctx->gpa, ctx->comptime_data.len-1);
+				}
+				append(&ctx->tc.in_types, ctx->gpa, TypeBool);
 			} break;
 			case TokGetLabel: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
@@ -1101,15 +1180,41 @@ void typecheck(Context *ctx) {
 				u32 len; POP(len);
 				char *ptr; POP(ptr);
 				StringView name = {.ptr = ptr, .len = len};
+				bool found_label = false;
+				u32 pc;
 				for(u32 j = 0; j < ctx->labels.len; ++j) {
 					if(!viewEql(name, ctx->labels.items[j].name)) continue;
-					PUSH(ctx->labels.items[j].pc);
+					pc = ctx->labels.items[j].pc;
+					found_label = true;
 					break;
 				}
+				if(!found_label) {
+					pc = PATCH_FLAG | ctx->pending_patches.len;
+					emplace(&ctx->pending_patches, ctx->gpa, .id = name);
+				}
+				PUSH(pc);
 			} break;
 			case TokSetLabel: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
-				todo();
+				u32 len; POP(len);
+				char *ptr; POP(ptr);
+				StringView id = {.ptr = ptr, .len = len};
+				u32 pc = i;
+				for(usize j = 0; j < ctx->pending_patches.len; ++j) {
+					PendingPatch *patch = &ctx->pending_patches.items[j];
+					if(!viewEql(patch->id, id)) continue;
+					for(usize k = 0; k < patch->ctd_indices.len; ++k) {
+						*(u32*)ctx->comptime_data.items[patch->ctd_indices.items[k]].ptr = pc;
+					}
+					while(j == ctx->pending_patches.len - 1) {
+						--ctx->pending_patches.len;
+						--j;
+						if(ctx->pending_patches.items[j].id.ptr != NULL) break;
+					}
+					memset(patch, 0, sizeof(*patch));
+					break;
+				}
+				emplace(&ctx->labels, ctx->gpa, .name = id, .pc = pc);
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
 			} break;
 			case TokLabel: {
@@ -1345,7 +1450,7 @@ void typecheck(Context *ctx) {
 						break;
 					}
 				}
-				if(!t) t = TYPE_INFER_MASK | ctx->tc.out_types.len;
+				if(!t) t = TYPE_INFER_FLAG | ctx->tc.out_types.len;
 				append(&ctx->tc.out_types, ctx->gpa, t);
 			} break;
 			case TokCString:
@@ -1403,6 +1508,7 @@ void typecheck(Context *ctx) {
 
 int main(int argc, char** argv) {
 	leak = initArena();
+	custom_ffi_types = allocT(leak, ffi_type, 1 << 16);
 	Context ctx = {
 		.gpa = c_gpa,
 		.stack_bot = malloc(1000000000), // 1 GB
