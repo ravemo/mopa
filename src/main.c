@@ -1138,6 +1138,12 @@ bool isNumeric(TypeIdx tidx) {
 	}
 }
 
+#define addComptimeData(ctx, pc, ...) do { \
+	if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = pc; \
+	emplace(&ctx->comptime_data, ctx->gpa, .ptr = (__VA_ARGS__), .len = sizeof(*(__VA_ARGS__))); \
+} while(0)
+				
+
 // TODO: Make typecheckToken function
 void typecheck(Context *ctx) {
 	for(usize i = 0; i < ctx->p.len; ++i) {
@@ -1164,25 +1170,16 @@ void typecheck(Context *ctx) {
 			case TokGoto: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeU32);
 				u32 pc; POP(pc);
-				u32 *ct_data = acreate(ctx->gpa, u32);
-				*ct_data = pc;
-				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
-				printf("Adding comptime data of size %ld to pc %ld\n", sizeof(*ct_data), i);
-				emplace(&ctx->comptime_data, ctx->gpa, .ptr = ct_data, .len = sizeof(*ct_data));
-				if(pc & PATCH_FLAG) {
+				addComptimeData(ctx, i, acreateV(ctx->gpa, pc));
+				if(pc & PATCH_FLAG)
 					append(&ctx->pending_patches.items[pc & ~PATCH_FLAG].ctd_indices, ctx->gpa, ctx->comptime_data.len-1);
-				}
 			} break;
 			case TokJnz: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
 				u32 pc; POP(pc);
-				u32 *ct_data = acreate(ctx->gpa, u32);
-				*ct_data = pc;
-				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
-				emplace(&ctx->comptime_data, ctx->gpa, .ptr = ct_data, .len = sizeof(*ct_data));
-				if(pc & PATCH_FLAG) {
+				addComptimeData(ctx, i, acreateV(ctx->gpa, pc));
+				if(pc & PATCH_FLAG)
 					append(&ctx->pending_patches.items[pc & ~PATCH_FLAG].ctd_indices, ctx->gpa, ctx->comptime_data.len-1);
-				}
 				append(&ctx->tc.in_types, ctx->gpa, TypeBool);
 			} break;
 			case TokGetLabel: {
@@ -1226,23 +1223,14 @@ void typecheck(Context *ctx) {
 					break;
 				}
 				emplace(&ctx->labels, ctx->gpa, .name = id, .pc = pc);
-
-				// TODO: Remove duplicate code for this
-				U32Array *ct_data = acreate(ctx->gpa, U32Array);
-				memset(ct_data, 0, sizeof(*ct_data));
-				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
-				emplace(&ctx->comptime_data, ctx->gpa, .ptr = ct_data, .len = sizeof(*ct_data));
-				
+				addComptimeData(ctx, i, acreateZ(ctx->gpa, U32Array));
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
 			} break;
 			case TokLabel: {
 				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
 				u32 pc = i; PUSH(pc);
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
-				U32Array *ct_data = acreate(ctx->gpa, U32Array);
-				memset(ct_data, 0, sizeof(*ct_data));
-				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
-				emplace(&ctx->comptime_data, ctx->gpa, .ptr = ct_data, .len = sizeof(*ct_data));
+				addComptimeData(ctx, i, acreateZ(ctx->gpa, U32Array));
 			} break;
 			case TokConstructor: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeType);
@@ -1320,15 +1308,11 @@ void typecheck(Context *ctx) {
 				u32 in_count; POP(in_count);
 				out_count -= arg_count; // Double counting...
 				arg_count -= in_count; // Right arrow double-counts the in-types
-				FnSignature *ct_data = acreate(ctx->gpa, FnSignature);
-				memset(ct_data, 0, sizeof(*ct_data));
-				ct_data->in_types.len = in_count;
-				ct_data->arg_types.len = arg_count;
-				ct_data->out_types.len = out_count;
-				
-				// TODO: Remove code duplication when adding comptime data
-				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
-				emplace(&ctx->comptime_data, ctx->gpa, .ptr = ct_data, .len = sizeof(*ct_data));
+				addComptimeData(ctx, i, acreateV(ctx->gpa, (FnSignature) {
+					.in_types.len = in_count,
+					.arg_types.len = arg_count,
+					.out_types.len = out_count,
+				}));
 
 				append(&ctx->tc.out_types, ctx->gpa, TypeType);
 			} break;
@@ -1348,12 +1332,10 @@ void typecheck(Context *ctx) {
 				TypeIdx last_type = LAST(ctx->ct_ts);
 
 				u32 type_size = getTypeSize(last_type);
-				// TODO: Create a proper allocator (maybe a linear one?) for comptime data
 				u8 *ct_data = allocT(ctx->gpa, u8, type_size);
 				SIZED_POP(ct_data, type_size);
-
-				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
-				emplace(&ctx->comptime_data, ctx->gpa, .ptr = ct_data, .len = type_size);
+				// TODO: Create a proper allocator (maybe a linear one?) for comptime data
+				addComptimeData(ctx, i, ct_data);
 				append(&ctx->ct_tc.in_types, ctx->gpa, last_type);
 				append(&ctx->tc.out_types, ctx->gpa, last_type);
 			} break;
@@ -1424,11 +1406,10 @@ void typecheck(Context *ctx) {
 				char *ptr; POP(ptr);
 				registerVariable(ctx, ptr, len, t, i);
 				append(&ctx->tc.in_types, ctx->gpa, t);
-				StringView *ct_data = acreate(ctx->gpa, StringView);
-				ct_data->ptr = dupe(ctx->gpa, len, ptr);
-				ct_data->len = len;
-				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
-				emplace(&ctx->comptime_data, ctx->gpa, .ptr = ct_data, .len = sizeof(*ct_data));
+				addComptimeData(ctx, i, acreateV(ctx->gpa, (StringView) {
+					.ptr = dupe(ctx->gpa, len, ptr),
+					.len = len,
+				}));
 			} break;
 			case TokTypeAnnotation:
 				usize last_len = ctx->ct_tc.out_types.len;
