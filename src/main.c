@@ -361,7 +361,7 @@ typedef struct {
 typedef Array(Type) TypeArray;
 
 typedef struct {
-	u8 *ptr;
+	void *ptr;
 	u32 len;
 	u32 next_token;
 } ComptimeData;
@@ -688,6 +688,7 @@ ComptimeData getRawComptimeData(Context *ctx, u32 pc) {
 		data = ctx->comptime_data.items[i+1];
 		break;
 	}
+	assert(data.next_token == 0 || pc <= data.next_token);
 	return data;
 }
 void *_getComptimeData(Context *ctx, u32 pc, u32 size) {
@@ -1113,7 +1114,8 @@ u32 evalNTypes(Context *ctx, u32 n, u32 pos, TypeIdxArray *out_types) {
 		if(deficit == 0 && out_types->len - out_starting_len >= n) break;
 	}
 	REVERSE_ARRAY(out_types, out_starting_len, out_types->len);
-	for(u32 i = last_pos; i < pos; ++i) evalToken(ctx, i);
+	u32 i = last_pos;
+	while(i < pos) i = evalToken(ctx, i);
 	return pos - last_pos;
 }
 
@@ -1161,6 +1163,15 @@ void typecheck(Context *ctx) {
 			} break;
 			case TokGoto: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeU32);
+				u32 pc; POP(pc);
+				u32 *ct_data = acreate(ctx->gpa, u32);
+				*ct_data = pc;
+				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
+				printf("Adding comptime data of size %ld to pc %ld\n", sizeof(*ct_data), i);
+				emplace(&ctx->comptime_data, ctx->gpa, .ptr = ct_data, .len = sizeof(*ct_data));
+				if(pc & PATCH_FLAG) {
+					append(&ctx->pending_patches.items[pc & ~PATCH_FLAG].ctd_indices, ctx->gpa, ctx->comptime_data.len-1);
+				}
 			} break;
 			case TokJnz: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
@@ -1168,7 +1179,7 @@ void typecheck(Context *ctx) {
 				u32 *ct_data = acreate(ctx->gpa, u32);
 				*ct_data = pc;
 				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
-				emplace(&ctx->comptime_data, ctx->gpa, .ptr = (u8*)ct_data, .len = sizeof(*ct_data));
+				emplace(&ctx->comptime_data, ctx->gpa, .ptr = ct_data, .len = sizeof(*ct_data));
 				if(pc & PATCH_FLAG) {
 					append(&ctx->pending_patches.items[pc & ~PATCH_FLAG].ctd_indices, ctx->gpa, ctx->comptime_data.len-1);
 				}
@@ -1215,12 +1226,23 @@ void typecheck(Context *ctx) {
 					break;
 				}
 				emplace(&ctx->labels, ctx->gpa, .name = id, .pc = pc);
+
+				// TODO: Remove duplicate code for this
+				U32Array *ct_data = acreate(ctx->gpa, U32Array);
+				memset(ct_data, 0, sizeof(*ct_data));
+				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
+				emplace(&ctx->comptime_data, ctx->gpa, .ptr = ct_data, .len = sizeof(*ct_data));
+				
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
 			} break;
 			case TokLabel: {
 				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
 				u32 pc = i; PUSH(pc);
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
+				U32Array *ct_data = acreate(ctx->gpa, U32Array);
+				memset(ct_data, 0, sizeof(*ct_data));
+				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
+				emplace(&ctx->comptime_data, ctx->gpa, .ptr = ct_data, .len = sizeof(*ct_data));
 			} break;
 			case TokConstructor: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeType);
@@ -1304,8 +1326,9 @@ void typecheck(Context *ctx) {
 				ct_data->arg_types.len = arg_count;
 				ct_data->out_types.len = out_count;
 				
+				// TODO: Remove code duplication when adding comptime data
 				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
-				emplace(&ctx->comptime_data, ctx->gpa, .ptr = (u8*)ct_data, .len = sizeof(*ct_data));
+				emplace(&ctx->comptime_data, ctx->gpa, .ptr = ct_data, .len = sizeof(*ct_data));
 
 				append(&ctx->tc.out_types, ctx->gpa, TypeType);
 			} break;
@@ -1405,7 +1428,7 @@ void typecheck(Context *ctx) {
 				ct_data->ptr = dupe(ctx->gpa, len, ptr);
 				ct_data->len = len;
 				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
-				emplace(&ctx->comptime_data, ctx->gpa, .ptr = (u8*)ct_data, .len = sizeof(*ct_data));
+				emplace(&ctx->comptime_data, ctx->gpa, .ptr = ct_data, .len = sizeof(*ct_data));
 			} break;
 			case TokTypeAnnotation:
 				usize last_len = ctx->ct_tc.out_types.len;
@@ -1531,7 +1554,9 @@ int main(int argc, char** argv) {
 	if (!lib) { fprintf(stderr, "%s\n", dlerror()); return 1; }
 	typecheck(&ctx);
 	ctx.enable_runtime_ts_update = true;
-	for(usize i = 0; i < ctx.p.len; ++i)
-		evalToken(&ctx, i);
+	usize pc = 0;
+	while(pc < ctx.p.len) pc = evalToken(&ctx, pc);
+
+
 	return 0;
 }
