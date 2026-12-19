@@ -458,7 +458,7 @@ TypeIdx functionOf(FnSignature s) {
 	append(&tl, leak, (Type){TypeFunction, .Function = s});
 	return tl.len-1;
 }
-TypeIdx structOf(Context *ctx, TypeIdx* fields, u32 field_count) {
+TypeIdx structOf(TypeIdx* fields, u32 field_count) {
 	for(usize i = 0; i < tl.len; ++i) {
 		if(tl.items[i].tag != TypeStruct) continue;
 		Struct ti = tl.items[i].Struct;
@@ -467,7 +467,7 @@ TypeIdx structOf(Context *ctx, TypeIdx* fields, u32 field_count) {
 			if(ti.fields[j] != fields[j]) continue;
 		return i;
 	}
-	append(&tl, ctx->gpa, (Type){TypeStruct, .Struct = (Struct){ .field_count = field_count, .fields = fields }});
+	append(&tl, leak, (Type){TypeStruct, .Struct = (Struct){ .field_count = field_count, .fields = fields }});
 	return tl.len-1;
 }
 
@@ -933,7 +933,7 @@ u32 evalToken(Context *ctx, u32 pc) {
 			u32 field_count = getRangeCount(ctx->tc.in_types_range.items[pc]);
 			TypeIdx *fields = allocT(ctx->gpa, TypeIdx, field_count);
 			SIZED_POP(fields, field_count*getTypeSize(TypeType));
-			TypeIdx new_idx = structOf(ctx, fields, field_count);
+			TypeIdx new_idx = structOf(fields, field_count);
 			PUSH(new_idx);
 		} break;
 		case TokPrintStack:
