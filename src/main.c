@@ -28,10 +28,12 @@ CREATE_TABLE_TOKENS(
 
 	decl,              "let",        "\0", Tok\p0,
 	fn,                "\0",         "\0", Tok\p0,
+	variadic fn,       "\s0",        "\0", Tok\p0,
 	extern,            "\0",         "\0", Tok\p0,
 	type annotation,   ":",          "\0", Tok\p0,
 // -> operator: counts how many types of the previous type exists and pushes it to comptime.
 	right arrow,       "->",         "\0", Tok\p0,
+	ellipsis,          "...",        "\0", Tok\p0,
 	struct,            "struct",     "\0", Tok\p0,
 
 	// builtin types
@@ -306,14 +308,15 @@ CREATE_TABLE_TYPES(
 	f64,        "\0",  Type\p0,     8,    ffi_type_double, \2\, \3\, \4, \0\, \1\, \2
 	pointer,    NULL,  Type\p0,     8,                  -,            -, \0\, \1\, \2
 	brace,      "\0",  Type\p0,     0,                  -,            -, \0\, \1\, \2
+	ellipsis,   "\0",  Type\p0,     0,                  -,            -, \0\, \1\, \2
 	// After this we have composite types, so tl[idx] does not necessarily give a type of the same tag
-// TODO: Remove this, just use string
-	symbol,     "\0",  Type\p0,    12,                  -,            -, \0\, \1\, \2
+	string,     "\0",  Type\p0,    16,                  -,            -, \0\, \1\, \2
 	function,   NULL,  Type\p0,     -,                  -,            -, \0\, \1\, \2
 	struct,     NULL,  Type\p0,     -,                  -,            -, \0\, \1\, \2
 )
 
-#define TYPE_INFER_MASK (1 << 31)
+#define TYPE_INFER_FLAG (1 << 31)
+#define PATCH_FLAG (1 << 31)
 
 const char* type_strings[] = TYPES_string;
 typedef Array(TypeIdx) TypeIdxArray;
@@ -339,6 +342,7 @@ typedef struct {
 } TypecheckInfo;
 
 typedef struct {
+	bool variadic;
 	TypeIdxArray out_types;
 	TypeIdxArray arg_types;
 	TypeIdxArray in_types;
@@ -360,9 +364,9 @@ typedef struct {
 typedef Array(Type) TypeArray;
 
 typedef struct {
-	u8 *ptr;
+	void *ptr;
 	u32 len;
-	u32 next_token;
+	u32 pc;
 } ComptimeData;
 
 typedef struct {
@@ -384,6 +388,18 @@ typedef struct {
 } Scope;
 
 typedef struct {
+	StringView name;
+	u32 pc;
+} Label;
+
+typedef Array(u32) U32Array;
+
+typedef struct {
+	StringView id;
+	U32Array ctd_indices;
+} PendingPatch;
+
+typedef struct {
 	Allocator gpa;
 	Program p;
 	StringView code;
@@ -392,6 +408,10 @@ typedef struct {
 	RangeArray compile_segments;
 	u8 *stack_bot;
 	u8 *stack;
+	u8 *label_stack_bot;
+	u8 *label_stack;
+	u8 **push_stack;
+	u8 **pop_stack;
 	TypecheckInfo ct_tc;
 
 	TypeIdxArray ts; // ts = type stack
@@ -404,6 +424,8 @@ typedef struct {
 	bool enable_runtime_ts_update;
 
 	Array(Scope) scopes;
+	Array(Label) labels;
+	Array(PendingPatch) pending_patches;
 } Context;
 
 StringView getTokenString(Context *ctx, Token tok) {
@@ -417,26 +439,26 @@ TypeIdx pointerOf(TypeIdx t) {
 	append(&tl, leak, (Type){TypePointer, .Pointer = t});
 	return tl.len-1;
 }
-TypeIdx functionOf(TypeIdxArray arg_types, TypeIdxArray in_types, TypeIdxArray out_types) {
+TypeIdx functionOf(FnSignature s) {
 	// TODO: Find a more elegant way of doing this
-	if(out_types.len == 1 && out_types.items[0] == TypeVoid) out_types.len = 0;
-	if(arg_types.len == 1 && arg_types.items[0] == TypeVoid) arg_types.len = 0;
-	if(in_types.len == 1 && in_types.items[0] == TypeVoid) in_types.len = 0;
+	if(s.out_types.len == 1 && s.out_types.items[0] == TypeVoid) s.out_types.len = 0;
+	if(s.arg_types.len == 1 && s.arg_types.items[0] == TypeVoid) s.arg_types.len = 0;
+	if(s.in_types.len == 1 && s.in_types.items[0] == TypeVoid) s.in_types.len = 0;
 	for(usize i = 0; i < tl.len; ++i) {
 		if(tl.items[i].tag != TypeFunction) continue;
 		FnSignature sig = tl.items[i].Function;
-		if(sig.arg_types.len != arg_types.len) continue;
-		if(sig.in_types.len != in_types.len) continue;
-		if(sig.out_types.len != out_types.len) continue;
-		if(memcmp(sig.arg_types.items, arg_types.items, arg_types.len)) continue;
-		if(memcmp(sig.in_types.items, in_types.items, in_types.len)) continue;
-		if(memcmp(sig.out_types.items, out_types.items, out_types.len)) continue;
+		if(sig.arg_types.len != s.arg_types.len) continue;
+		if(sig.in_types.len != s.in_types.len) continue;
+		if(sig.out_types.len != s.out_types.len) continue;
+		if(memcmp(sig.arg_types.items, s.arg_types.items, s.arg_types.len)) continue;
+		if(memcmp(sig.in_types.items, s.in_types.items, s.in_types.len)) continue;
+		if(memcmp(sig.out_types.items, s.out_types.items, s.out_types.len)) continue;
 		return i;
 	}
-	append(&tl, leak, (Type){TypeFunction, .Function = (FnSignature){.arg_types = arg_types, .in_types = in_types, .out_types = out_types}});
+	append(&tl, leak, (Type){TypeFunction, .Function = s});
 	return tl.len-1;
 }
-TypeIdx structOf(Context *ctx, TypeIdx* fields, u32 field_count) {
+TypeIdx structOf(TypeIdx* fields, u32 field_count) {
 	for(usize i = 0; i < tl.len; ++i) {
 		if(tl.items[i].tag != TypeStruct) continue;
 		Struct ti = tl.items[i].Struct;
@@ -445,7 +467,7 @@ TypeIdx structOf(Context *ctx, TypeIdx* fields, u32 field_count) {
 			if(ti.fields[j] != fields[j]) continue;
 		return i;
 	}
-	append(&tl, ctx->gpa, (Type){TypeStruct, .Struct = (Struct){ .field_count = field_count, .fields = fields }});
+	append(&tl, leak, (Type){TypeStruct, .Struct = (Struct){ .field_count = field_count, .fields = fields }});
 	return tl.len-1;
 }
 
@@ -516,6 +538,10 @@ u32 getTypeSize(TypeIdx tidx) {
 				case TypeStruct:
 					Struct st = t.Struct;
 					if(st.field_count == 0) return 0;
+					// TODO: getTypeSize is called in two different scenarios: one for popping
+					// and another for pushing. To avoid having two separate functions for
+					// getting the type, always push to the stack with the variables properly
+					// aligned.
 					if(doesStructRequiresAlignment(st)) todo();
 					return getTypeSize(st.fields[0]) * st.field_count;
 				default: todo();
@@ -620,9 +646,9 @@ void updateTypeStack(Context *ctx, TypeIdxArray *stack, TypecheckInfo info, Rang
 		TypeIdx expected = info.in_types.items[in_range.start + i];
 		TypeIdx found = AT_REV(*stack, in_count-i-1);
 		if(found != expected) {
-			if(found | TYPE_INFER_MASK) {
+			if(found & TYPE_INFER_FLAG) {
 				info.in_types.items[in_range.start + i] = expected;
-				info.out_types.items[found & ~TYPE_INFER_MASK] = expected;
+				info.out_types.items[found & ~TYPE_INFER_FLAG] = expected;
 				AT_REV(*stack, in_count-i-1) = expected;
 			} else {
 				Token tok = ctx->p.items[pc];
@@ -655,18 +681,24 @@ void registerVariable(Context *ctx, char *ptr, u32 len, TypeIdx t, u32 pc) {
 	printf("Declaring new variable of type `%s`: %.*s\n", getTypeString(t), len, ptr);
 }
 
-ComptimeData getComptimeDataAt(Context *ctx, u32 pc) {
-	// TODO: Don't do linear search, by following next_token and incrementing a global index we can always
-	// get the correct info in O(1) and assert correctness.
+ComptimeData getRawComptimeData(Context *ctx, u32 pc) {
 	assert(ctx->comptime_data.len > 0);
 	ComptimeData data = ctx->comptime_data.items[0];
-	for(usize i = 0; i < ctx->comptime_data.len-1; ++i) {
-		if(ctx->comptime_data.items[i].next_token != pc) continue;
-		data = ctx->comptime_data.items[i+1];
+	for(usize i = 0; i < ctx->comptime_data.len; ++i) {
+		if(ctx->comptime_data.items[i].pc != pc) continue;
+		data = ctx->comptime_data.items[i];
 		break;
 	}
+	assert(pc == data.pc);
 	return data;
 }
+void *_getComptimeData(Context *ctx, u32 pc, u32 size) {
+	ComptimeData raw_data = getRawComptimeData(ctx, pc);
+	assert(raw_data.len == size);
+	return raw_data.ptr;
+}
+#define getComptimeData(type, ctx, pc) ((type*)_getComptimeData(ctx, pc, sizeof(type)))
+
 
 #define REVERSE_ARRAY(arr, start, end) \
 	for(u32 i = 0; i < ((end) - (start))/2; ++i) { \
@@ -700,18 +732,79 @@ TypeCount getCountInsideBrace(Context *ctx) {
 		TypeIdx t = ctx->ts.items[i];
 		if(t == TypeBrace) break;
 		c.count += 1;
-		c.size += getTypeSize(t);
+		if(!(t & TYPE_INFER_FLAG))
+			c.size += getTypeSize(t);
 	}
 	return c;
 }
 
+ffi_type *custom_ffi_types;
+u32 custom_ffi_types_count = 0;
+ffi_type *getFfiType(TypeIdx tidx) {
+	switch(tidx) {
+		default:
+			Type t = tl.items[tidx];
+			switch(t.tag) {
+				default: todo();
+				case TypeStruct: {
+					Struct st = t.Struct;
+					ffi_type st_type = {0};
+					ffi_type **st_type_elements = allocT(leak, ffi_type*, st.field_count+1);
+
+					st_type.type = FFI_TYPE_STRUCT;
+					st_type.elements = st_type_elements;
+
+					for (u32 i = 0; i < st.field_count; i++)
+						st_type_elements[i] = getFfiType(st.fields[i]);
+					st_type_elements[st.field_count] = NULL;
+
+					custom_ffi_types[custom_ffi_types_count++] = st_type;
+					return &custom_ffi_types[custom_ffi_types_count-1];
+    }
+				case TypePointer: return &ffi_type_pointer;
+			}
+		break;
+#define X_MACRO(type, _, ffi) case type: return &ffi;
+		TYPES_X_sized
+#undef X_MACRO
+	}
+}
+
 // TODO: Rename this to evalToken
-void evalToken(Context *ctx, u32 pc) {
+u32 evalToken(Context *ctx, u32 pc) {
 	Token tok = ctx->p.items[pc];
+	u32 new_pc = pc+1;
 	switch(tok.kind) {
 		default:
 			printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 			logQuit();
+			case TokNot: {
+				bool x; POP(x);
+				x = !x; PUSH(x);
+			} break;
+			case TokJnz: {
+				bool cond; POP(cond);
+				if(cond) {
+			case TokGoto: {
+				// TODO: We could store the index inside the comptime data of the goto as well.
+				new_pc = *getComptimeData(u32, ctx, pc) + 1;
+				U32Array *incoming_pcs = getComptimeData(U32Array, ctx, new_pc-1);
+				bool pushed_branch = false;
+				for(usize i = 0; i < incoming_pcs->len; ++i) {
+					if(incoming_pcs->items[i] != pc) continue;
+					u32 incoming_index = i; PUSH(incoming_index);
+					pushed_branch = true;
+					break;
+				}
+				assert(pushed_branch);
+			} break;
+				}
+			} break;
+			case TokGetLabel: break;
+			case TokSetLabel:
+			case TokLabel: {
+				u32 idx = 0; PUSH(idx);
+			} break;
 		case TokConstructor: {
 			TypeIdx tidx = ctx->tc.out_types.items[ctx->tc.out_types_range.items[pc].start];
 			Type t = tl.items[tidx];
@@ -721,9 +814,7 @@ void evalToken(Context *ctx, u32 pc) {
 			// else do nothing, because things are already in stack as they should
 		} break;
 		case TokDecl: {
-			ComptimeData raw_data = getComptimeDataAt(ctx, pc);
-			assert(raw_data.len == sizeof(StringView));
-			StringView variable_name = *(StringView*)raw_data.ptr;
+			StringView variable_name = *getComptimeData(StringView, ctx, pc);
 			TypeIdx t = LAST(ctx->ts);
 
 			Variable *var = getVariablePtr(ctx, variable_name);
@@ -738,108 +829,111 @@ void evalToken(Context *ctx, u32 pc) {
 		} break;
 		case TokWord: {
 			Variable var = getVariable(ctx, getTokenString(ctx, tok));
-			if(tl.items[var.t].tag != TypeFunction && !var.defined) {
+			Type t = tl.items[var.t];
+			if(t.tag != TypeFunction && !var.defined) {
 				logToken(LogError, tok, "Using a runtime variable at comptime.");
 				logQuit();
 			}
-			if(tl.items[var.t].tag == TypeType) {
-				TypeIdx t;
-				memcpy(&t, var.value_ptr, getTypeSize(TypeType));
-				PUSH(t);
+			switch(t.tag) {
+				default: todo();
+				case TypeStruct:
+				case TypeType:
+					SIZED_PUSH(var.value_ptr, getTypeSize(var.t));
 				break;
-			}
-			if(tl.items[var.t].tag != TypeFunction) todo();
-			FnSignature sig = tl.items[var.t].Function;
-			printf("Calling function %.*s\n", SVA(var.name));
-			Allocator tmp = initArena(); // BLOCK: Create an evalToken arena that is reset every call instead
-			Array(void*) avalues = {0};
-			Array(ffi_type*) arg_types = {0};
-			u8* ptr = ctx->stack;
-			TypeIdxArray sig_arrays[2] = {sig.in_types, sig.arg_types};
-			for(int k = 0; k < 2; ++k) {
-				FOR_REVERSE(i, sig_arrays[k].len) {
-					TypeIdx t_idx = sig_arrays[k].items[i];
-					switch(t_idx) {
-						default:
-							Type t = tl.items[t_idx];
-							switch(t.tag) {
-								default: todo();
-								case TypePointer: append(&arg_types, tmp, &ffi_type_pointer); break;
-							}
-						break;
-#define X_MACRO(type, _, ffi) case type: append(&arg_types, tmp, &ffi); break;
-	TYPES_X_sized
-#undef X_MACRO
+				case TypeFunction: {
+					FnSignature sig = t.Function;
+					printf("Calling function %.*s\n", SVA(var.name));
+					Allocator tmp = initArena(); // BLOCK: Create an evalToken arena that is reset every call instead
+					Array(void*) avalues = {0};
+					Array(ffi_type*) arg_types = {0};
+					u8* ptr = ctx->stack;
+
+					TypeIdxArray fake_variadic_types = {0};
+					if(sig.variadic) {
+						for(u32 j = 0; AT_REV(ctx->ts, j) != TypeEllipsis; ++j) {
+							fake_variadic_types.len = j+1;
+						}
+						fake_variadic_types.ptr = ctx->ts.ptr + ctx->ts.len - fake_variadic_types.len;
 					}
-					u32 cur_size = getTypeSize(t_idx);
-					ptr -= cur_size;
-					append(&avalues, tmp, ptr);
-				}
-			}
-			REVERSE_ARRAY(&arg_types, 0, arg_types.len);
-			REVERSE_ARRAY(&avalues, 0, avalues.len);
-			ffi_type ret_type = {0};
-			if(sig.out_types.len == 0) ret_type = ffi_type_void;
-			else todo(); // BLOCK
-			// TODO: Keep it open for the entirety of the compiler
-			void *dl = dlopen(NULL, RTLD_NOW);
-			void *fn_ptr = dlsym(dl, tprint("%.*s", SVA(var.name)));
-			if (!fn_ptr) {
-				fprintf(stderr, "Symbol not found: %s\n", dlerror());
-				logQuit();
-			}
 
-			ffi_cif cif = {0};
-			ffi_status status = ffi_prep_cif(&cif, FFI_DEFAULT_ABI, arg_types.len, &ret_type, arg_types.items);
-			assert(status == FFI_OK);
+					TypeIdxArray sig_arrays[3] = {sig.in_types, fake_variadic_types, sig.arg_types};
+					for(int k = 0; k < 3; ++k) {
+						FOR_REVERSE(i, sig_arrays[k].len) {
+							TypeIdx t_idx = sig_arrays[k].items[i];
+							append(&arg_types, tmp, getFfiType(t_idx));
+							u32 cur_size = getTypeSize(t_idx);
+							ptr -= cur_size;
+							append(&avalues, tmp, ptr);
+						}
+					}
+					REVERSE_ARRAY(&arg_types, 0, arg_types.len);
+					REVERSE_ARRAY(&avalues, 0, avalues.len);
+					ffi_type ret_type = {0};
+					if(sig.out_types.len == 0) ret_type = ffi_type_void;
+					else if(sig.out_types.len == 1) ret_type = *getFfiType(sig.out_types.items[0]);
+					else todo();
+					// TODO: Keep it open for the entirety of the compiler
+					void *dl = dlopen(NULL, RTLD_NOW);
+					void *fn_ptr = dlsym(dl, tprint("%.*s", SVA(var.name)));
+					if (!fn_ptr) {
+						fprintf(stderr, "Symbol not found: %s\n", dlerror());
+						logQuit();
+					}
 
-			u32 out_size = 0;
-			for(u32 i = 0; i < sig.out_types.len; ++i) {
-				TypeIdx t = sig.out_types.items[i];
-				out_size += getTypeSize(t);
+					ffi_cif cif = {0};
+					ffi_status status;
+					if(sig.variadic)
+						status = ffi_prep_cif_var(&cif, FFI_DEFAULT_ABI, sig.arg_types.len, arg_types.len, &ret_type, arg_types.items);
+					else
+						status = ffi_prep_cif(&cif, FFI_DEFAULT_ABI, arg_types.len, &ret_type, arg_types.items);
+					assert(status == FFI_OK);
+
+					u32 out_size = 0;
+					for(u32 i = 0; i < sig.out_types.len; ++i) {
+						TypeIdx out_t = sig.out_types.items[i];
+						out_size += getTypeSize(out_t);
+					}
+					void *rvalue = allocT(tmp, u8, out_size);
+					ffi_call(&cif, fn_ptr, rvalue, avalues.items);
+					SIZED_PUSH(rvalue, out_size);
+
+					dlclose(dl);
+					deinitArena(tmp);
+				} break;
 			}
-			void *rvalue = allocT(tmp, u8, out_size);
-			ffi_call(&cif, fn_ptr, rvalue, avalues.items);
-			SIZED_PUSH(rvalue, out_size);
-
-			dlclose(dl);
-			deinitArena(tmp);
 		} break;
+		case TokVariadicFn:
 		case TokFn: {
-			ComptimeData raw_data = getComptimeDataAt(ctx, pc);
-			assert(raw_data.len == sizeof(FnSignature));
-			FnSignature signature = *(FnSignature*)raw_data.ptr;
-			RSET(in_count, signature.in_types.len, 0);
-			RSET(arg_count, signature.arg_types.len, 0);
-			RSET(out_count, signature.out_types.len, 0);
-			u32 j;
+			FnSignature *signature = getComptimeData(FnSignature, ctx, pc);
+			RSET(in_count, signature->in_types.len, 0);
+			RSET(arg_count, signature->arg_types.len, 0);
+			RSET(out_count, signature->out_types.len, 0);
 			TypeIdx cur_type;
-			for(j = 0; j < out_count; ++j) {
+			for(u32 j = 0; j < out_count; ++j) {
 				POP(cur_type);
-				append(&signature.out_types, ctx->gpa, cur_type);
+				append(&signature->out_types, ctx->gpa, cur_type);
 			}
-			for(j = 0; j < arg_count; ++j) {
+			for(u32 j = 0; j < arg_count; ++j) {
 				POP(cur_type);
-				append(&signature.arg_types, ctx->gpa, cur_type);
+				append(&signature->arg_types, ctx->gpa, cur_type);
 			}
-			for(j = 0; j < in_count; ++j) {
+			for(u32 j = 0; j < in_count; ++j) {
 				POP(cur_type);
-				append(&signature.in_types, ctx->gpa, cur_type);
+				append(&signature->in_types, ctx->gpa, cur_type);
 			}
-			REVERSE_ARRAY(&signature.in_types, 0, signature.in_types.len);
-			REVERSE_ARRAY(&signature.arg_types, 0, signature.arg_types.len);
-			REVERSE_ARRAY(&signature.out_types, 0, signature.out_types.len);
-			TypeIdx t = functionOf(signature.arg_types, signature.in_types, signature.out_types);
+			REVERSE_ARRAY(&signature->in_types, 0, signature->in_types.len);
+			REVERSE_ARRAY(&signature->arg_types, 0, signature->arg_types.len);
+			REVERSE_ARRAY(&signature->out_types, 0, signature->out_types.len);
+			TypeIdx t = functionOf(*signature);
 			printf("Creating new function type `%s`\n", getTypeString(t));
 			PUSH(t);
 		} break;
-		case TokExtern: {
-		} break;
+		case TokExtern: break;
 		case TokStruct: {
 			u32 field_count = getRangeCount(ctx->tc.in_types_range.items[pc]);
 			TypeIdx *fields = allocT(ctx->gpa, TypeIdx, field_count);
 			SIZED_POP(fields, field_count*getTypeSize(TypeType));
-			TypeIdx new_idx = structOf(ctx, fields, field_count);
+			TypeIdx new_idx = structOf(fields, field_count);
 			PUSH(new_idx);
 		} break;
 		case TokPrintStack:
@@ -886,11 +980,12 @@ void evalToken(Context *ctx, u32 pc) {
 			PUSH(idx);
 			SIZED_PUSH(elem_pos, elem_size);
 		} break;
-
+		// pushes an empty type
+		case TokEllipsis:
 		case TokOpenBrace: break;
 		case TokPull:
 			u32 elem_size = getTypeSize(ctx->tc.out_types.items[ctx->tc.out_types_range.items[pc].start]);
-			ComptimeData data = getComptimeDataAt(ctx, pc);
+			ComptimeData data = getRawComptimeData(ctx, pc);
 			assert(data.len == elem_size);
 			SIZED_PUSH(data.ptr, data.len);
 		break;
@@ -929,7 +1024,12 @@ void evalToken(Context *ctx, u32 pc) {
 			}
 			Range tr = ctx->tc.out_types_range.items[pc];
 			assert(tr.start == tr.end-1);
-			switch(ctx->tc.out_types.items[tr.start]) {
+			TypeIdx t = ctx->tc.out_types.items[tr.start];
+			if(t & TYPE_INFER_FLAG) {
+				logToken(LogError, tok, "The type of this number couldn't be inferred.");
+				logQuit();
+			}
+			switch(t) {
 				default: todo();
 #define PUSH_CASTED(ct) { ct v = value; PUSH(v); }
 				case TypeI8: PUSH_CASTED(i8); break;
@@ -1009,6 +1109,7 @@ void evalToken(Context *ctx, u32 pc) {
 		Range out_range = ctx->tc.out_types_range.items[pc];
 		updateTypeStack(ctx, &ctx->ts, ctx->tc, in_range, out_range, pc);
 	}
+	return new_pc;
 }
 
 // evaluates the minimal number of tokens so that at least n elements are pushed into the stack
@@ -1036,7 +1137,8 @@ u32 evalNTypes(Context *ctx, u32 n, u32 pos, TypeIdxArray *out_types) {
 		if(deficit == 0 && out_types->len - out_starting_len >= n) break;
 	}
 	REVERSE_ARRAY(out_types, out_starting_len, out_types->len);
-	for(u32 i = last_pos; i < pos; ++i) evalToken(ctx, i);
+	u32 i = last_pos;
+	while(i < pos) i = evalToken(ctx, i);
 	return pos - last_pos;
 }
 
@@ -1059,6 +1161,10 @@ bool isNumeric(TypeIdx tidx) {
 	}
 }
 
+#define addComptimeData(ctx, ctd_pc, ...) \
+	emplace(&ctx->comptime_data, ctx->gpa, .ptr = (__VA_ARGS__), .len = sizeof(*(__VA_ARGS__)), .pc = ctd_pc)
+				
+
 // TODO: Make typecheckToken function
 void typecheck(Context *ctx) {
 	for(usize i = 0; i < ctx->p.len; ++i) {
@@ -1078,24 +1184,80 @@ void typecheck(Context *ctx) {
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
 			break;
+			case TokEllipsis:
+				append(&ctx->tc.out_types, ctx->gpa, TypeEllipsis);
+			break;
 			case TokNot: {
 				append(&ctx->tc.in_types, ctx->gpa, TypeBool);
 				append(&ctx->tc.out_types, ctx->gpa, TypeBool);
 			} break;
+			case TokJnz:
+				append(&ctx->tc.in_types, ctx->gpa, TypeBool);
+				// FALL THROUGH
+			case TokGoto: {
+				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeU32);
+				u32 pc; POP(pc);
+				addComptimeData(ctx, i, acreateV(ctx->gpa, pc));
+				if(pc & PATCH_FLAG) {
+					append(&ctx->pending_patches.items[pc & ~PATCH_FLAG].ctd_indices, ctx->gpa, ctx->comptime_data.len-1);
+				} else {
+					U32Array *incoming_pcs = getComptimeData(U32Array, ctx, pc);
+					append(incoming_pcs, ctx->gpa, i);
+				}
+			} break;
 			case TokGetLabel: {
-				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
 				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
-				todo();
+				u32 len; POP(len);
+				char *ptr; POP(ptr);
+				StringView name = {.ptr = ptr, .len = len};
+				bool found_label = false;
+				u32 pc;
+				for(u32 j = 0; j < ctx->labels.len; ++j) {
+					if(!viewEql(name, ctx->labels.items[j].name)) continue;
+					pc = ctx->labels.items[j].pc;
+					found_label = true;
+					break;
+				}
+				if(!found_label) {
+					pc = PATCH_FLAG | ctx->pending_patches.len;
+					emplace(&ctx->pending_patches, ctx->gpa, .id = name);
+				}
+				PUSH(pc);
 			} break;
 			case TokSetLabel: {
-				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
-				todo();
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
+				u32 len; POP(len);
+				char *ptr; POP(ptr);
+				StringView id = {.ptr = ptr, .len = len};
+				u32 pc = i;
+				U32Array *incoming_pcs = acreateZ(ctx->gpa, U32Array);
+				addComptimeData(ctx, i, incoming_pcs);
+				for(usize j = 0; j < ctx->pending_patches.len; ++j) {
+					PendingPatch *patch = &ctx->pending_patches.items[j];
+					if(!viewEql(patch->id, id)) continue;
+					for(usize k = 0; k < patch->ctd_indices.len; ++k) {
+						ComptimeData data = ctx->comptime_data.items[patch->ctd_indices.items[k]];
+						*(u32*)data.ptr = pc;
+						append(incoming_pcs, ctx->gpa, data.pc);
+					}
+					while(j == ctx->pending_patches.len - 1) {
+						--ctx->pending_patches.len;
+						--j;
+						if(ctx->pending_patches.items[j].id.ptr != NULL) break;
+					}
+					memset(patch, 0, sizeof(*patch));
+					break;
+				}
+				emplace(&ctx->labels, ctx->gpa, .name = id, .pc = pc);
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
 			} break;
 			case TokLabel: {
 				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
 				u32 pc = i; PUSH(pc);
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
+				addComptimeData(ctx, i, acreateZ(ctx->gpa, U32Array));
 			} break;
 			case TokConstructor: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeType);
@@ -1112,12 +1274,10 @@ void typecheck(Context *ctx) {
 				}
 			} break;
 			case TokDo: {
-				append(&ctx->ct_tc.in_types, ctx->gpa, pointerOf(TypeU8));
-				append(&ctx->ct_tc.in_types, ctx->gpa, TypeU32);
-				u32 len; POP(len);
-				char* ptr; POP(ptr);
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
+				StringView str; POP(str);
 				Allocator tmp = initArena(); // TODO: init outside etc
-				Program new_tokens = lexAndParse(tmp, (StringView) {.ptr = ptr, .len = len});
+				Program new_tokens = lexAndParse(tmp, str);
 				insertArray(&ctx->p, ctx->gpa, i+1, new_tokens);
 				deinitArena(tmp);
 			} break;
@@ -1147,6 +1307,25 @@ void typecheck(Context *ctx) {
 							append(&ctx->tc.in_types, ctx->gpa, sig.arg_types.items[j]);
 							append(&ctx->tc.out_types, ctx->gpa, sig.arg_types.items[j]);
 						}
+						if(sig.variadic) {
+							append(&ctx->tc.in_types, ctx->gpa, TypeEllipsis);
+							append(&ctx->tc.out_types, ctx->gpa, TypeEllipsis);
+							for(u32 j = 0; AT_REV(ctx->ts, j) != TypeEllipsis; ++j) {
+								TypeIdx at = AT_REV(ctx->ts, j);
+								// libffi performs this check, let's do it early
+								// TODO: libffi also checks for complex types, which we don't have currently
+								if(at == TypeF32) {
+									logToken(LogError, tok, "Type `f32` is not allowed as a variadic argument.");
+									logQuit();
+								}
+								if(tl.items[at].tag != TypeStruct && getTypeSize(at) < 4) {
+									logToken(LogError, tok, "Non-composite type smaller than 4 bytes `%s` is not allowed as variadic argument.", getTypeString(at));
+									logQuit();
+								}
+								append(&ctx->tc.in_types, ctx->gpa, at);
+								append(&ctx->tc.out_types, ctx->gpa, at);
+							}
+						}
 						for(usize j = 0; j < sig.in_types.len; ++j)
 							append(&ctx->tc.in_types, ctx->gpa, sig.in_types.items[j]);
 						for(usize j = 0; j < sig.out_types.len; ++j)
@@ -1161,6 +1340,7 @@ void typecheck(Context *ctx) {
 				PUSH(type_count);
 				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
 			} break;
+			case TokVariadicFn:
 			case TokFn: {
 				u32 out_count;
 				for(out_count = 0; AT_REV(ctx->ts, out_count) == TypeType; ++out_count);
@@ -1173,14 +1353,12 @@ void typecheck(Context *ctx) {
 				u32 in_count; POP(in_count);
 				out_count -= arg_count; // Double counting...
 				arg_count -= in_count; // Right arrow double-counts the in-types
-				FnSignature *ct_data = acreate(ctx->gpa, FnSignature);
-				memset(ct_data, 0, sizeof(*ct_data));
-				ct_data->in_types.len = in_count;
-				ct_data->arg_types.len = arg_count;
-				ct_data->out_types.len = out_count;
-				
-				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
-				emplace(&ctx->comptime_data, ctx->gpa, .ptr = (u8*)ct_data, .len = sizeof(*ct_data));
+				addComptimeData(ctx, i, acreateV(ctx->gpa, (FnSignature) {
+					.in_types.len = in_count,
+					.arg_types.len = arg_count,
+					.out_types.len = out_count,
+					.variadic = tok.kind == TokVariadicFn,
+				}));
 
 				append(&ctx->tc.out_types, ctx->gpa, TypeType);
 			} break;
@@ -1200,12 +1378,10 @@ void typecheck(Context *ctx) {
 				TypeIdx last_type = LAST(ctx->ct_ts);
 
 				u32 type_size = getTypeSize(last_type);
-				// TODO: Create a proper allocator (maybe a linear one?) for comptime data
 				u8 *ct_data = allocT(ctx->gpa, u8, type_size);
 				SIZED_POP(ct_data, type_size);
-
-				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
-				emplace(&ctx->comptime_data, ctx->gpa, .ptr = ct_data, .len = type_size);
+				// TODO: Create a proper allocator (maybe a linear one?) for comptime data
+				addComptimeData(ctx, i, ct_data);
 				append(&ctx->ct_tc.in_types, ctx->gpa, last_type);
 				append(&ctx->tc.out_types, ctx->gpa, last_type);
 			} break;
@@ -1253,34 +1429,39 @@ void typecheck(Context *ctx) {
 			case TokOpenBrace: append(&ctx->tc.out_types, ctx->gpa, TypeBrace); break;
 			case TokCloseBrace: {
 				TypeCount c = getCountInsideBrace(ctx);
-				TypeIdx first_type = AT_REV(ctx->ts, 0);
-				for(u32 j = 1; j < c.count; ++j) {
+				TypeIdx certain_type = 0;
+				for(u32 j = 0; j < c.count; ++j) {
+					TypeIdx t = AT_REV(ctx->ts, j);
+					if(t & TYPE_INFER_FLAG) continue;
+					certain_type = t;
+					break;
+				}
+				for(u32 j = 0; j < c.count; ++j) {
 					TypeIdx cur_type = AT_REV(ctx->ts, j);
-					if(cur_type != first_type) {
-						logToken(LogError, tok, "When creating an array, expected element of type `%s`, but found an element of type `%s`", getTypeString(first_type), getTypeString(cur_type));
+					if(cur_type != certain_type && !(cur_type&TYPE_INFER_FLAG)) {
+						logToken(LogError, tok, "When creating an array, expected element of type `%s`, but found an element of type `%s`", getTypeString(certain_type), getTypeString(cur_type));
 						logQuit();
 					}
 				}
 				append(&ctx->tc.in_types, ctx->gpa, TypeBrace);
-				for(u32 j = 0; j < c.count; ++j) append(&ctx->tc.in_types, ctx->gpa, first_type);
+				for(u32 j = 0; j < c.count; ++j) append(&ctx->tc.in_types, ctx->gpa, certain_type);
 				append(&ctx->tc.out_types, ctx->gpa, TypeBrace);
-				for(u32 j = 0; j < c.count; ++j) append(&ctx->tc.out_types, ctx->gpa, first_type);
-				append(&ctx->tc.out_types, ctx->gpa, pointerOf(first_type));
+				for(u32 j = 0; j < c.count; ++j) append(&ctx->tc.out_types, ctx->gpa, certain_type);
+				append(&ctx->tc.out_types, ctx->gpa, pointerOf(certain_type));
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
 			} break;
 			case TokDecl: {
-				assert(LAST(ctx->ct_ts) == TypeSymbol);
+				assert(LAST(ctx->ct_ts) == TypeString);
 				assert(ctx->ts.len > 0);
 				TypeIdx t = LAST(ctx->ts);
 				u32 len; POP(len);
 				char *ptr; POP(ptr);
 				registerVariable(ctx, ptr, len, t, i);
 				append(&ctx->tc.in_types, ctx->gpa, t);
-				StringView *ct_data = acreate(ctx->gpa, StringView);
-				ct_data->ptr = dupe(ctx->gpa, len, ptr);
-				ct_data->len = len;
-				if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = i;
-				emplace(&ctx->comptime_data, ctx->gpa, .ptr = (u8*)ct_data, .len = sizeof(*ct_data));
+				addComptimeData(ctx, i, acreateV(ctx->gpa, (StringView) {
+					.ptr = dupe(ctx->gpa, len, ptr),
+					.len = len,
+				}));
 			} break;
 			case TokTypeAnnotation:
 				usize last_len = ctx->ct_tc.out_types.len;
@@ -1306,18 +1487,19 @@ void typecheck(Context *ctx) {
 			break;
 			case TokSymbol:
 				evalToken(ctx, i);
-				append(&ctx->ct_tc.out_types, ctx->gpa, TypeSymbol);
+				append(&ctx->ct_tc.out_types, ctx->gpa, TypeString);
 				ctx->p.items[i].kind = TokNop;
 			break;
 			case TokNumber: {
 				TypeIdx t = TypeNone;
 				for(u32 j = tok.pos+1; j < tok.pos + tok.len; ++j) {
 					if(ctx->code.ptr[j] != '_') continue;
+					if(j == tok.pos + tok.len - 1) break;
 					t = typeFromString(ctx->code.ptr + (j+1), tok.pos + tok.len - (j+1));
 					assert(t);
 					break;
 				} // it would be nice if we had for-else like in zig...
-				if(!t) {
+				if(!t && ctx->code.ptr[tok.pos + tok.len - 1] == '_') {
 					FOR_REVERSE(j, ctx->ts.len) {
 						TypeIdx cur_type = ctx->ts.items[j];
 						if(!isNumeric(cur_type)) continue;
@@ -1325,30 +1507,28 @@ void typecheck(Context *ctx) {
 						break;
 					}
 				}
-				if(!t) t = TYPE_INFER_MASK | ctx->tc.out_types.len;
+				if(!t) t = TYPE_INFER_FLAG | ctx->tc.out_types.len;
 				append(&ctx->tc.out_types, ctx->gpa, t);
 			} break;
 			case TokCString:
 				append(&ctx->tc.out_types, ctx->gpa, pointerOf(TypeU8));
 			break;
 			case TokCode: {
-				const char *ptr = ctx->code.ptr + tok.pos + 2;
-				u32 len = tok.len - 4;
-				PUSH(ptr);
-				PUSH(len);
-				append(&ctx->ct_tc.out_types, ctx->gpa, pointerOf(TypeU8));
-				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
+				StringView str = {
+					.ptr = ctx->code.ptr + tok.pos + 2,
+					.len = tok.len - 4,
+				};
+				PUSH(str);
+				append(&ctx->ct_tc.out_types, ctx->gpa, TypeString);
 			} break;
 			case TokString:
-				append(&ctx->tc.out_types, ctx->gpa, pointerOf(TypeU8));
-				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
+				append(&ctx->tc.out_types, ctx->gpa, TypeString);
 			break;
 			case TokPrintI32:
 				assert(LAST(ctx->ts) == TypeI32);
 			break;
 			case TokPrint:
-				assert(isPointer(AT_REV(ctx->ts, 1)));
-				assert(AT_REV(ctx->ts, 0) == TypeU32);
+				assert(AT_REV(ctx->ts, 0) == TypeString);
 			break;
 
 			case TokVoid:
@@ -1383,6 +1563,7 @@ void typecheck(Context *ctx) {
 
 int main(int argc, char** argv) {
 	leak = initArena();
+	custom_ffi_types = allocT(leak, ffi_type, 1 << 16);
 	Context ctx = {
 		.gpa = c_gpa,
 		.stack_bot = malloc(1000000000), // 1 GB
@@ -1396,7 +1577,7 @@ int main(int argc, char** argv) {
 		ctx.code = span(readFileContents(argv[1]));
 	}
 
-	for(u32 i = 0; i < TypeSymbol; ++i) append(&tl, leak, (Type) {.tag = i});
+	for(u32 i = 0; i <= TypeString; ++i) append(&tl, leak, (Type) {.tag = i});
 
 	ctx.p = lexAndParse(ctx.gpa, ctx.code);
 
@@ -1405,7 +1586,9 @@ int main(int argc, char** argv) {
 	if (!lib) { fprintf(stderr, "%s\n", dlerror()); return 1; }
 	typecheck(&ctx);
 	ctx.enable_runtime_ts_update = true;
-	for(usize i = 0; i < ctx.p.len; ++i)
-		evalToken(&ctx, i);
+	usize pc = 0;
+	while(pc < ctx.p.len) pc = evalToken(&ctx, pc);
+
+
 	return 0;
 }

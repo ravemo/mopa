@@ -25,7 +25,7 @@ label // will always push pc to comptime and a incoming jump index at runtime
 	c"Congrats! You created your first window!" 190 200 20 LIGHTGRAY DrawText
 	EndDrawing
 	drop // we would need something in the body to get rid of the branch pushed by the pc
-	goto // will pop from pc pushed by `push_label`, we have to ensure the loop body doesn't create any CTV in total
+	goto // will pop from pc pushed by `label`, we have to ensure the loop body doesn't create any CTV in total
 `end_loop set_label
 /*
 loop condition is false iff end_loop pushes 1
