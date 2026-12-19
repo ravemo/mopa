@@ -362,7 +362,7 @@ typedef Array(Type) TypeArray;
 typedef struct {
 	void *ptr;
 	u32 len;
-	u32 next_token;
+	u32 pc;
 } ComptimeData;
 
 typedef struct {
@@ -678,16 +678,14 @@ void registerVariable(Context *ctx, char *ptr, u32 len, TypeIdx t, u32 pc) {
 }
 
 ComptimeData getRawComptimeData(Context *ctx, u32 pc) {
-	// TODO: Don't do linear search, by following next_token and incrementing a global index we can always
-	// get the correct info in O(1) and assert correctness.
 	assert(ctx->comptime_data.len > 0);
 	ComptimeData data = ctx->comptime_data.items[0];
-	for(usize i = 0; i < ctx->comptime_data.len-1; ++i) {
-		if(ctx->comptime_data.items[i].next_token != pc) continue;
-		data = ctx->comptime_data.items[i+1];
+	for(usize i = 0; i < ctx->comptime_data.len; ++i) {
+		if(ctx->comptime_data.items[i].pc != pc) continue;
+		data = ctx->comptime_data.items[i];
 		break;
 	}
-	assert(data.next_token == 0 || pc <= data.next_token);
+	assert(pc == data.pc);
 	return data;
 }
 void *_getComptimeData(Context *ctx, u32 pc, u32 size) {
@@ -1143,10 +1141,8 @@ bool isNumeric(TypeIdx tidx) {
 	}
 }
 
-#define addComptimeData(ctx, pc, ...) do { \
-	if(ctx->comptime_data.len > 0) LAST(ctx->comptime_data).next_token = pc; \
-	emplace(&ctx->comptime_data, ctx->gpa, .ptr = (__VA_ARGS__), .len = sizeof(*(__VA_ARGS__))); \
-} while(0)
+#define addComptimeData(ctx, ctd_pc, ...) \
+	emplace(&ctx->comptime_data, ctx->gpa, .ptr = (__VA_ARGS__), .len = sizeof(*(__VA_ARGS__)), .pc = ctd_pc)
 				
 
 // TODO: Make typecheckToken function
