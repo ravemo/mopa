@@ -730,7 +730,8 @@ TypeCount getCountInsideBrace(Context *ctx) {
 		TypeIdx t = ctx->ts.items[i];
 		if(t == TypeBrace) break;
 		c.count += 1;
-		c.size += getTypeSize(t);
+		if(!(t & TYPE_INFER_FLAG))
+			c.size += getTypeSize(t);
 	}
 	return c;
 }
@@ -1005,7 +1006,12 @@ u32 evalToken(Context *ctx, u32 pc) {
 			}
 			Range tr = ctx->tc.out_types_range.items[pc];
 			assert(tr.start == tr.end-1);
-			switch(ctx->tc.out_types.items[tr.start]) {
+			TypeIdx t = ctx->tc.out_types.items[tr.start];
+			if(t & TYPE_INFER_FLAG) {
+				logToken(LogError, tok, "The type of this number couldn't be inferred.");
+				logQuit();
+			}
+			switch(t) {
 				default: todo();
 #define PUSH_CASTED(ct) { ct v = value; PUSH(v); }
 				case TypeI8: PUSH_CASTED(i8); break;
@@ -1380,19 +1386,25 @@ void typecheck(Context *ctx) {
 			case TokOpenBrace: append(&ctx->tc.out_types, ctx->gpa, TypeBrace); break;
 			case TokCloseBrace: {
 				TypeCount c = getCountInsideBrace(ctx);
-				TypeIdx first_type = AT_REV(ctx->ts, 0);
-				for(u32 j = 1; j < c.count; ++j) {
+				TypeIdx certain_type = 0;
+				for(u32 j = 0; j < c.count; ++j) {
+					TypeIdx t = AT_REV(ctx->ts, j);
+					if(t & TYPE_INFER_FLAG) continue;
+					certain_type = t;
+					break;
+				}
+				for(u32 j = 0; j < c.count; ++j) {
 					TypeIdx cur_type = AT_REV(ctx->ts, j);
-					if(cur_type != first_type) {
-						logToken(LogError, tok, "When creating an array, expected element of type `%s`, but found an element of type `%s`", getTypeString(first_type), getTypeString(cur_type));
+					if(cur_type != certain_type && !(cur_type&TYPE_INFER_FLAG)) {
+						logToken(LogError, tok, "When creating an array, expected element of type `%s`, but found an element of type `%s`", getTypeString(certain_type), getTypeString(cur_type));
 						logQuit();
 					}
 				}
 				append(&ctx->tc.in_types, ctx->gpa, TypeBrace);
-				for(u32 j = 0; j < c.count; ++j) append(&ctx->tc.in_types, ctx->gpa, first_type);
+				for(u32 j = 0; j < c.count; ++j) append(&ctx->tc.in_types, ctx->gpa, certain_type);
 				append(&ctx->tc.out_types, ctx->gpa, TypeBrace);
-				for(u32 j = 0; j < c.count; ++j) append(&ctx->tc.out_types, ctx->gpa, first_type);
-				append(&ctx->tc.out_types, ctx->gpa, pointerOf(first_type));
+				for(u32 j = 0; j < c.count; ++j) append(&ctx->tc.out_types, ctx->gpa, certain_type);
+				append(&ctx->tc.out_types, ctx->gpa, pointerOf(certain_type));
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
 			} break;
 			case TokDecl: {
@@ -1439,11 +1451,12 @@ void typecheck(Context *ctx) {
 				TypeIdx t = TypeNone;
 				for(u32 j = tok.pos+1; j < tok.pos + tok.len; ++j) {
 					if(ctx->code.ptr[j] != '_') continue;
+					if(j == tok.pos + tok.len - 1) break;
 					t = typeFromString(ctx->code.ptr + (j+1), tok.pos + tok.len - (j+1));
 					assert(t);
 					break;
 				} // it would be nice if we had for-else like in zig...
-				if(!t) {
+				if(!t && ctx->code.ptr[tok.pos + tok.len - 1] == '_') {
 					FOR_REVERSE(j, ctx->ts.len) {
 						TypeIdx cur_type = ctx->ts.items[j];
 						if(!isNumeric(cur_type)) continue;
