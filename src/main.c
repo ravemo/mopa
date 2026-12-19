@@ -642,7 +642,7 @@ void updateTypeStack(Context *ctx, TypeIdxArray *stack, TypecheckInfo info, Rang
 		TypeIdx expected = info.in_types.items[in_range.start + i];
 		TypeIdx found = AT_REV(*stack, in_count-i-1);
 		if(found != expected) {
-			if(found | TYPE_INFER_FLAG) {
+			if(found & TYPE_INFER_FLAG) {
 				info.in_types.items[in_range.start + i] = expected;
 				info.out_types.items[found & ~TYPE_INFER_FLAG] = expected;
 				AT_REV(*stack, in_count-i-1) = expected;
@@ -785,11 +785,14 @@ u32 evalToken(Context *ctx, u32 pc) {
 				// TODO: We could store the index inside the comptime data of the goto as well.
 				new_pc = *getComptimeData(u32, ctx, pc) + 1;
 				U32Array *incoming_pcs = getComptimeData(U32Array, ctx, new_pc-1);
+				bool pushed_branch = false;
 				for(usize i = 0; i < incoming_pcs->len; ++i) {
 					if(incoming_pcs->items[i] != pc) continue;
 					u32 incoming_index = i; PUSH(incoming_index);
+					pushed_branch = true;
 					break;
 				}
+				assert(pushed_branch);
 			} break;
 				}
 			} break;
@@ -1168,20 +1171,20 @@ void typecheck(Context *ctx) {
 				append(&ctx->tc.in_types, ctx->gpa, TypeBool);
 				append(&ctx->tc.out_types, ctx->gpa, TypeBool);
 			} break;
+			case TokJnz:
+				append(&ctx->tc.in_types, ctx->gpa, TypeBool);
+				// FALL THROUGH
 			case TokGoto: {
+				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeU32);
 				u32 pc; POP(pc);
 				addComptimeData(ctx, i, acreateV(ctx->gpa, pc));
-				if(pc & PATCH_FLAG)
+				if(pc & PATCH_FLAG) {
 					append(&ctx->pending_patches.items[pc & ~PATCH_FLAG].ctd_indices, ctx->gpa, ctx->comptime_data.len-1);
-			} break;
-			case TokJnz: {
-				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
-				u32 pc; POP(pc);
-				addComptimeData(ctx, i, acreateV(ctx->gpa, pc));
-				if(pc & PATCH_FLAG)
-					append(&ctx->pending_patches.items[pc & ~PATCH_FLAG].ctd_indices, ctx->gpa, ctx->comptime_data.len-1);
-				append(&ctx->tc.in_types, ctx->gpa, TypeBool);
+				} else {
+					U32Array *incoming_pcs = getComptimeData(U32Array, ctx, pc);
+					append(incoming_pcs, ctx->gpa, i);
+				}
 			} break;
 			case TokGetLabel: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
@@ -1209,11 +1212,15 @@ void typecheck(Context *ctx) {
 				char *ptr; POP(ptr);
 				StringView id = {.ptr = ptr, .len = len};
 				u32 pc = i;
+				U32Array *incoming_pcs = acreateZ(ctx->gpa, U32Array);
+				addComptimeData(ctx, i, incoming_pcs);
 				for(usize j = 0; j < ctx->pending_patches.len; ++j) {
 					PendingPatch *patch = &ctx->pending_patches.items[j];
 					if(!viewEql(patch->id, id)) continue;
 					for(usize k = 0; k < patch->ctd_indices.len; ++k) {
-						*(u32*)ctx->comptime_data.items[patch->ctd_indices.items[k]].ptr = pc;
+						ComptimeData data = ctx->comptime_data.items[patch->ctd_indices.items[k]];
+						*(u32*)data.ptr = pc;
+						append(incoming_pcs, ctx->gpa, data.pc);
 					}
 					while(j == ctx->pending_patches.len - 1) {
 						--ctx->pending_patches.len;
@@ -1224,7 +1231,6 @@ void typecheck(Context *ctx) {
 					break;
 				}
 				emplace(&ctx->labels, ctx->gpa, .name = id, .pc = pc);
-				addComptimeData(ctx, i, acreateZ(ctx->gpa, U32Array));
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
 			} break;
 			case TokLabel: {
