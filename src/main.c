@@ -28,10 +28,12 @@ CREATE_TABLE_TOKENS(
 
 	decl,              "let",        "\0", Tok\p0,
 	fn,                "\0",         "\0", Tok\p0,
+	variadic fn,       "\s0",        "\0", Tok\p0,
 	extern,            "\0",         "\0", Tok\p0,
 	type annotation,   ":",          "\0", Tok\p0,
 // -> operator: counts how many types of the previous type exists and pushes it to comptime.
 	right arrow,       "->",         "\0", Tok\p0,
+	ellipsis,          "...",        "\0", Tok\p0,
 	struct,            "struct",     "\0", Tok\p0,
 
 	// builtin types
@@ -306,6 +308,7 @@ CREATE_TABLE_TYPES(
 	f64,        "\0",  Type\p0,     8,    ffi_type_double, \2\, \3\, \4, \0\, \1\, \2
 	pointer,    NULL,  Type\p0,     8,                  -,            -, \0\, \1\, \2
 	brace,      "\0",  Type\p0,     0,                  -,            -, \0\, \1\, \2
+	ellipsis,   "\0",  Type\p0,     0,                  -,            -, \0\, \1\, \2
 	// After this we have composite types, so tl[idx] does not necessarily give a type of the same tag
 	string,     "\0",  Type\p0,    16,                  -,            -, \0\, \1\, \2
 	function,   NULL,  Type\p0,     -,                  -,            -, \0\, \1\, \2
@@ -339,6 +342,7 @@ typedef struct {
 } TypecheckInfo;
 
 typedef struct {
+	bool variadic;
 	TypeIdxArray out_types;
 	TypeIdxArray arg_types;
 	TypeIdxArray in_types;
@@ -435,23 +439,23 @@ TypeIdx pointerOf(TypeIdx t) {
 	append(&tl, leak, (Type){TypePointer, .Pointer = t});
 	return tl.len-1;
 }
-TypeIdx functionOf(TypeIdxArray arg_types, TypeIdxArray in_types, TypeIdxArray out_types) {
+TypeIdx functionOf(FnSignature s) {
 	// TODO: Find a more elegant way of doing this
-	if(out_types.len == 1 && out_types.items[0] == TypeVoid) out_types.len = 0;
-	if(arg_types.len == 1 && arg_types.items[0] == TypeVoid) arg_types.len = 0;
-	if(in_types.len == 1 && in_types.items[0] == TypeVoid) in_types.len = 0;
+	if(s.out_types.len == 1 && s.out_types.items[0] == TypeVoid) s.out_types.len = 0;
+	if(s.arg_types.len == 1 && s.arg_types.items[0] == TypeVoid) s.arg_types.len = 0;
+	if(s.in_types.len == 1 && s.in_types.items[0] == TypeVoid) s.in_types.len = 0;
 	for(usize i = 0; i < tl.len; ++i) {
 		if(tl.items[i].tag != TypeFunction) continue;
 		FnSignature sig = tl.items[i].Function;
-		if(sig.arg_types.len != arg_types.len) continue;
-		if(sig.in_types.len != in_types.len) continue;
-		if(sig.out_types.len != out_types.len) continue;
-		if(memcmp(sig.arg_types.items, arg_types.items, arg_types.len)) continue;
-		if(memcmp(sig.in_types.items, in_types.items, in_types.len)) continue;
-		if(memcmp(sig.out_types.items, out_types.items, out_types.len)) continue;
+		if(sig.arg_types.len != s.arg_types.len) continue;
+		if(sig.in_types.len != s.in_types.len) continue;
+		if(sig.out_types.len != s.out_types.len) continue;
+		if(memcmp(sig.arg_types.items, s.arg_types.items, s.arg_types.len)) continue;
+		if(memcmp(sig.in_types.items, s.in_types.items, s.in_types.len)) continue;
+		if(memcmp(sig.out_types.items, s.out_types.items, s.out_types.len)) continue;
 		return i;
 	}
-	append(&tl, leak, (Type){TypeFunction, .Function = (FnSignature){.arg_types = arg_types, .in_types = in_types, .out_types = out_types}});
+	append(&tl, leak, (Type){TypeFunction, .Function = s});
 	return tl.len-1;
 }
 TypeIdx structOf(Context *ctx, TypeIdx* fields, u32 field_count) {
@@ -843,11 +847,20 @@ u32 evalToken(Context *ctx, u32 pc) {
 					Array(void*) avalues = {0};
 					Array(ffi_type*) arg_types = {0};
 					u8* ptr = ctx->stack;
-					TypeIdxArray sig_arrays[2] = {sig.in_types, sig.arg_types};
-					for(int k = 0; k < 2; ++k) {
+
+					TypeIdxArray fake_variadic_types = {0};
+					if(sig.variadic) {
+						for(u32 j = 0; AT_REV(ctx->ts, j) != TypeEllipsis; ++j) {
+							fake_variadic_types.len = j+1;
+						}
+						fake_variadic_types.ptr = ctx->ts.ptr + ctx->ts.len - fake_variadic_types.len;
+					}
+
+					TypeIdxArray sig_arrays[3] = {sig.in_types, fake_variadic_types, sig.arg_types};
+					for(int k = 0; k < 3; ++k) {
 						FOR_REVERSE(i, sig_arrays[k].len) {
 							TypeIdx t_idx = sig_arrays[k].items[i];
-							append(&arg_types, tmp, getFfiType(sig_arrays[k].items[i]));
+							append(&arg_types, tmp, getFfiType(t_idx));
 							u32 cur_size = getTypeSize(t_idx);
 							ptr -= cur_size;
 							append(&avalues, tmp, ptr);
@@ -868,7 +881,11 @@ u32 evalToken(Context *ctx, u32 pc) {
 					}
 
 					ffi_cif cif = {0};
-					ffi_status status = ffi_prep_cif(&cif, FFI_DEFAULT_ABI, arg_types.len, &ret_type, arg_types.items);
+					ffi_status status;
+					if(sig.variadic)
+						status = ffi_prep_cif_var(&cif, FFI_DEFAULT_ABI, sig.arg_types.len, arg_types.len, &ret_type, arg_types.items);
+					else
+						status = ffi_prep_cif(&cif, FFI_DEFAULT_ABI, arg_types.len, &ret_type, arg_types.items);
 					assert(status == FFI_OK);
 
 					u32 out_size = 0;
@@ -885,34 +902,33 @@ u32 evalToken(Context *ctx, u32 pc) {
 				} break;
 			}
 		} break;
+		case TokVariadicFn:
 		case TokFn: {
-			FnSignature signature = *getComptimeData(FnSignature, ctx, pc);
-			RSET(in_count, signature.in_types.len, 0);
-			RSET(arg_count, signature.arg_types.len, 0);
-			RSET(out_count, signature.out_types.len, 0);
-			u32 j;
+			FnSignature *signature = getComptimeData(FnSignature, ctx, pc);
+			RSET(in_count, signature->in_types.len, 0);
+			RSET(arg_count, signature->arg_types.len, 0);
+			RSET(out_count, signature->out_types.len, 0);
 			TypeIdx cur_type;
-			for(j = 0; j < out_count; ++j) {
+			for(u32 j = 0; j < out_count; ++j) {
 				POP(cur_type);
-				append(&signature.out_types, ctx->gpa, cur_type);
+				append(&signature->out_types, ctx->gpa, cur_type);
 			}
-			for(j = 0; j < arg_count; ++j) {
+			for(u32 j = 0; j < arg_count; ++j) {
 				POP(cur_type);
-				append(&signature.arg_types, ctx->gpa, cur_type);
+				append(&signature->arg_types, ctx->gpa, cur_type);
 			}
-			for(j = 0; j < in_count; ++j) {
+			for(u32 j = 0; j < in_count; ++j) {
 				POP(cur_type);
-				append(&signature.in_types, ctx->gpa, cur_type);
+				append(&signature->in_types, ctx->gpa, cur_type);
 			}
-			REVERSE_ARRAY(&signature.in_types, 0, signature.in_types.len);
-			REVERSE_ARRAY(&signature.arg_types, 0, signature.arg_types.len);
-			REVERSE_ARRAY(&signature.out_types, 0, signature.out_types.len);
-			TypeIdx t = functionOf(signature.arg_types, signature.in_types, signature.out_types);
+			REVERSE_ARRAY(&signature->in_types, 0, signature->in_types.len);
+			REVERSE_ARRAY(&signature->arg_types, 0, signature->arg_types.len);
+			REVERSE_ARRAY(&signature->out_types, 0, signature->out_types.len);
+			TypeIdx t = functionOf(*signature);
 			printf("Creating new function type `%s`\n", getTypeString(t));
 			PUSH(t);
 		} break;
-		case TokExtern: {
-		} break;
+		case TokExtern: break;
 		case TokStruct: {
 			u32 field_count = getRangeCount(ctx->tc.in_types_range.items[pc]);
 			TypeIdx *fields = allocT(ctx->gpa, TypeIdx, field_count);
@@ -964,7 +980,8 @@ u32 evalToken(Context *ctx, u32 pc) {
 			PUSH(idx);
 			SIZED_PUSH(elem_pos, elem_size);
 		} break;
-
+		// pushes an empty type
+		case TokEllipsis:
 		case TokOpenBrace: break;
 		case TokPull:
 			u32 elem_size = getTypeSize(ctx->tc.out_types.items[ctx->tc.out_types_range.items[pc].start]);
@@ -1167,6 +1184,9 @@ void typecheck(Context *ctx) {
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
 			break;
+			case TokEllipsis:
+				append(&ctx->tc.out_types, ctx->gpa, TypeEllipsis);
+			break;
 			case TokNot: {
 				append(&ctx->tc.in_types, ctx->gpa, TypeBool);
 				append(&ctx->tc.out_types, ctx->gpa, TypeBool);
@@ -1287,6 +1307,25 @@ void typecheck(Context *ctx) {
 							append(&ctx->tc.in_types, ctx->gpa, sig.arg_types.items[j]);
 							append(&ctx->tc.out_types, ctx->gpa, sig.arg_types.items[j]);
 						}
+						if(sig.variadic) {
+							append(&ctx->tc.in_types, ctx->gpa, TypeEllipsis);
+							append(&ctx->tc.out_types, ctx->gpa, TypeEllipsis);
+							for(u32 j = 0; AT_REV(ctx->ts, j) != TypeEllipsis; ++j) {
+								TypeIdx at = AT_REV(ctx->ts, j);
+								// libffi performs this check, let's do it early
+								// TODO: libffi also checks for complex types, which we don't have currently
+								if(at == TypeF32) {
+									logToken(LogError, tok, "Type `f32` is not allowed as a variadic argument.");
+									logQuit();
+								}
+								if(tl.items[at].tag != TypeStruct && getTypeSize(at) < 4) {
+									logToken(LogError, tok, "Non-composite type smaller than 4 bytes `%s` is not allowed as variadic argument.", getTypeString(at));
+									logQuit();
+								}
+								append(&ctx->tc.in_types, ctx->gpa, at);
+								append(&ctx->tc.out_types, ctx->gpa, at);
+							}
+						}
 						for(usize j = 0; j < sig.in_types.len; ++j)
 							append(&ctx->tc.in_types, ctx->gpa, sig.in_types.items[j]);
 						for(usize j = 0; j < sig.out_types.len; ++j)
@@ -1301,6 +1340,7 @@ void typecheck(Context *ctx) {
 				PUSH(type_count);
 				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
 			} break;
+			case TokVariadicFn:
 			case TokFn: {
 				u32 out_count;
 				for(out_count = 0; AT_REV(ctx->ts, out_count) == TypeType; ++out_count);
@@ -1317,6 +1357,7 @@ void typecheck(Context *ctx) {
 					.in_types.len = in_count,
 					.arg_types.len = arg_count,
 					.out_types.len = out_count,
+					.variadic = tok.kind == TokVariadicFn,
 				}));
 
 				append(&ctx->tc.out_types, ctx->gpa, TypeType);

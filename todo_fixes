@@ -1,1 +1,2 @@
->Fix ClearBackground ignoring color passed
+>Fix bugs
+Fix ClearBackground ignoring color passed
