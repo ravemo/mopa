@@ -672,7 +672,7 @@ void updateTypeStack(Context *ctx, TypeIdxArray *stack, TypecheckInfo info, Rang
 	}
 }
 
-void registerVariable(Context *ctx, char *ptr, u32 len, TypeIdx t, u32 pc) {
+void registerVariable(Context *ctx, const char *ptr, u32 len, TypeIdx t, u32 pc) {
 	void *value_ptr = allocT(ctx->gpa, u8, getTypeSize(t));
 	Variable var = {.name = (StringView){.ptr = ptr, .len = len}, .t = t, .value_ptr = value_ptr, .defined = false};
 	emplace(&ctx->scopes, ctx->gpa, .parent = ctx->scopes.len - 1, .start = pc, .var = var);
@@ -1043,10 +1043,11 @@ u32 evalToken(Context *ctx, u32 pc) {
 			}
 		} break;
 		case TokSymbol: {
-			const char *ptr = ctx->code.ptr + tok.pos + 1;
-			u32 len = tok.len - 1;
-			PUSH(ptr);
-			PUSH(len);
+			StringView name = {
+				.ptr = ctx->code.ptr + tok.pos + 1,
+				.len = tok.len - 1,
+			};
+			PUSH(name);
 		} break;
 		case TokCString: {
 			// TODO: pre-allocate all memory instead of appending in a loop
@@ -1414,9 +1415,8 @@ void typecheck(Context *ctx) {
 			} break;
 			case TokExtern: {
 				TypeIdx t; POP(t);
-				u32 sym_len; POP(sym_len);
-				char *sym_ptr; POP(sym_ptr);
-				registerVariable(ctx, sym_ptr, sym_len, t, i);
+				StringView sym; POP(sym);
+				registerVariable(ctx, sym.ptr, sym.len, t, i);
 			} break;
 			case TokStruct: {
 				u32 field_count;
@@ -1504,13 +1504,12 @@ void typecheck(Context *ctx) {
 				assert(LAST(ctx->ct_ts) == TypeString);
 				assert(ctx->ts.len > 0);
 				TypeIdx t = LAST(ctx->ts);
-				u32 len; POP(len);
-				char *ptr; POP(ptr);
-				registerVariable(ctx, ptr, len, t, i);
+				StringView name; POP(name);
+				registerVariable(ctx, name.ptr, name.len, t, i);
 				append(&ctx->tc.in_types, ctx->gpa, t);
 				addComptimeData(ctx, i, acreateV(ctx->gpa, (StringView) {
-					.ptr = dupe(ctx->gpa, len, ptr),
-					.len = len,
+					.ptr = dupe(ctx->gpa, name.len, name.ptr),
+					.len = name.len,
 				}));
 			} break;
 			case TokTypeAnnotation:
