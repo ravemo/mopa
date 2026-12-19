@@ -8,8 +8,8 @@
 `SetTargetFPS i32 -> void -> void fn : extern
 `WindowShouldClose void -> void -> bool fn : extern
 `BeginDrawing void -> void -> void fn : extern
-`ClearBackground void -> Color -> void fn : extern
-`DrawText void -> u8* i32 i32 i32 Color -> void fn : extern
+`ClearBackground Color -> void -> void fn : extern
+`DrawText u8* i32 i32 i32 Color -> void -> void fn : extern
 `EndDrawing void -> void -> void fn : extern
 `CloseWindow void -> void -> void fn : extern
 

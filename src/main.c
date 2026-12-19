@@ -1161,7 +1161,59 @@ bool isNumeric(TypeIdx tidx) {
 
 #define addComptimeData(ctx, ctd_pc, ...) \
 	emplace(&ctx->comptime_data, ctx->gpa, .ptr = (__VA_ARGS__), .len = sizeof(*(__VA_ARGS__)), .pc = ctd_pc)
-				
+
+void assertEqualTypeStack(Context *ctx, u32 pc1, u32 pc2) {
+	usize bump_scope = pushBump();
+	assert(pc2 < pc1);
+	TypeIdxArray ts1 = ctx->ts;
+	// TODO: HACK: We are using TypeIdxArray for aesthetic purposes, but currently
+	// it doesn't work as expected with bump allocator at the end of the
+	// allocation because the current implementation of the bump allocator does
+	// not detect that case. To avoid creating unnecessary holes, we will just
+	// increase the length by hand instead of using append.
+	TypeIdxArray ts2 = {
+		.ptr = dupe(bump, sizeof(TypeIdx)*ts1.len, ts1.ptr),
+		.len = ts1.len,
+	};
+	for(u32 i = pc1; i > pc2 && i <= pc1; --i) {
+		ts2.len -= getRangeCount(ctx->tc.out_types_range.items[i]);
+		Range in_range = ctx->tc.in_types_range.items[i];
+		for(usize j = in_range.start; j < in_range.end; ++j) {
+			ts2.items[ts2.len++] = ctx->tc.in_types.items[j];
+		}
+	}
+	
+	Token tok1 = ctx->p.items[pc1];
+	Token tok2 = ctx->p.items[pc2];
+
+	if(ts1.len < ts2.len) {
+		// TODO: Find more elegant way of printing partial type stack
+		// TODO: Also report the PCs where these additional types are pushed
+		char buf_bot[4096] = {0};
+		char *buf = buf_bot;
+		logToken(LogError, tok1, "Missing types in branch:");
+		buf = printTypeList(buf, ts2.ptr + ts1.len, ts2.len - ts1.len, "[]");
+		fprintf(stderr, "%.*s\n", (int)(buf-buf_bot), buf_bot);
+		logToken(LogError, tok2, "Differs from this branch.");
+		logQuit();
+	} else if(ts1.len > ts2.len) {
+		// TODO: Find more elegant way of printing partial type stack
+		// TODO: Also report the PCs where these additional types are pushed
+		char buf_bot[4096] = {0};
+		char *buf = buf_bot;
+		logToken(LogError, tok1, "Excess types in branch:");
+		buf = printTypeList(buf, ts1.ptr + ts2.len, ts1.len - ts2.len, "[]");
+		fprintf(stderr, "%.*s\n", (int)(buf-buf_bot), buf_bot);
+		logToken(LogError, tok2, "Differs from this branch.");
+		logQuit();
+	}
+	for(usize i = 0; i < ts2.len; ++i) {
+		if(ts1.items[i] != ts2.items[i]) {
+			logToken(LogError, tok1, "TODO error message");
+		}
+	}
+	popBump(bump_scope);
+}
 
 // TODO: Make typecheckToken function
 void typecheck(Context *ctx) {
@@ -1193,13 +1245,14 @@ void typecheck(Context *ctx) {
 			case TokGoto: {
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeU32);
-				u32 pc; POP(pc);
-				addComptimeData(ctx, i, acreateV(ctx->gpa, pc));
-				if(pc & PATCH_FLAG) {
-					append(&ctx->pending_patches.items[pc & ~PATCH_FLAG].ctd_indices, ctx->gpa, ctx->comptime_data.len-1);
+				u32 new_pc; POP(new_pc);
+				addComptimeData(ctx, i, acreateV(ctx->gpa, new_pc));
+				if(new_pc & PATCH_FLAG) {
+					append(&ctx->pending_patches.items[new_pc & ~PATCH_FLAG].ctd_indices, ctx->gpa, ctx->comptime_data.len-1);
 				} else {
-					U32Array *incoming_pcs = getComptimeData(U32Array, ctx, pc);
-					append(incoming_pcs, ctx->gpa, i);
+					U32Array *incoming_new_pcs = getComptimeData(U32Array, ctx, new_pc);
+					append(incoming_new_pcs, ctx->gpa, i);
+					assertEqualTypeStack(ctx, i, new_pc);
 				}
 			} break;
 			case TokGetLabel: {
@@ -1237,6 +1290,7 @@ void typecheck(Context *ctx) {
 						ComptimeData data = ctx->comptime_data.items[patch->ctd_indices.items[k]];
 						*(u32*)data.ptr = pc;
 						append(incoming_pcs, ctx->gpa, data.pc);
+						assertEqualTypeStack(ctx, pc, data.pc);
 					}
 					while(j == ctx->pending_patches.len - 1) {
 						--ctx->pending_patches.len;
