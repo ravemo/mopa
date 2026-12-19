@@ -13,7 +13,7 @@
 `EndDrawing void -> void -> void fn : extern
 `CloseWindow void -> void -> void fn : extern
 
-100 50 c"Window name" InitWindow
+800 600 c"Window name" InitWindow
 60 SetTargetFPS
 label // will always push pc to comptime and a incoming jump index at runtime
 	WindowShouldClose not

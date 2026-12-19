@@ -217,7 +217,7 @@ typedef enum { \
 	"f64", \
 	NULL, \
 	"brace", \
-	"symbol", \
+	"string", \
 	NULL, \
 	NULL \
 }
@@ -237,7 +237,7 @@ typedef enum { \
 	8, \
 	8, \
 	0, \
-	12, \
+	16, \
 }
 #define TYPES_ffi_types \
 (ffi_type[TYPES_ROW_COUNT]) { \
@@ -294,7 +294,7 @@ X_MACRO(f32, "f32", TypeF32) \
 X_MACRO(f64, "f64", TypeF64) \
 X_MACRO(pointer, NULL, TypePointer) \
 X_MACRO(brace, "brace", TypeBrace) \
-X_MACRO(symbol, "symbol", TypeSymbol) \
+X_MACRO(string, "string", TypeString) \
 X_MACRO(function, NULL, TypeFunction) \
 X_MACRO(struct, NULL, TypeStruct) \
 
@@ -313,7 +313,7 @@ f32, "f32", TypeF32; \
 f64, "f64", TypeF64; \
 pointer, NULL, TypePointer; \
 brace, "brace", TypeBrace; \
-symbol, "symbol", TypeSymbol; \
+string, "string", TypeString; \
 function, NULL, TypeFunction; \
 struct, NULL, TypeStruct; \
 
@@ -333,7 +333,7 @@ typedef enum { \
 	TypeF64, \
 	TypePointer, \
 	TypeBrace, \
-	TypeSymbol, \
+	TypeString, \
 	TypeFunction, \
 	TypeStruct \
 } TypeIdx; \

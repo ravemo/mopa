@@ -307,8 +307,7 @@ CREATE_TABLE_TYPES(
 	pointer,    NULL,  Type\p0,     8,                  -,            -, \0\, \1\, \2
 	brace,      "\0",  Type\p0,     0,                  -,            -, \0\, \1\, \2
 	// After this we have composite types, so tl[idx] does not necessarily give a type of the same tag
-// TODO: Remove this, just use string
-	symbol,     "\0",  Type\p0,    12,                  -,            -, \0\, \1\, \2
+	string,     "\0",  Type\p0,    16,                  -,            -, \0\, \1\, \2
 	function,   NULL,  Type\p0,     -,                  -,            -, \0\, \1\, \2
 	struct,     NULL,  Type\p0,     -,                  -,            -, \0\, \1\, \2
 )
@@ -1175,7 +1174,7 @@ void typecheck(Context *ctx) {
 					append(&ctx->pending_patches.items[pc & ~PATCH_FLAG].ctd_indices, ctx->gpa, ctx->comptime_data.len-1);
 			} break;
 			case TokJnz: {
-				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
 				u32 pc; POP(pc);
 				addComptimeData(ctx, i, acreateV(ctx->gpa, pc));
 				if(pc & PATCH_FLAG)
@@ -1183,7 +1182,7 @@ void typecheck(Context *ctx) {
 				append(&ctx->tc.in_types, ctx->gpa, TypeBool);
 			} break;
 			case TokGetLabel: {
-				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
 				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
 				u32 len; POP(len);
 				char *ptr; POP(ptr);
@@ -1203,7 +1202,7 @@ void typecheck(Context *ctx) {
 				PUSH(pc);
 			} break;
 			case TokSetLabel: {
-				append(&ctx->ct_tc.in_types, ctx->gpa, TypeSymbol);
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
 				u32 len; POP(len);
 				char *ptr; POP(ptr);
 				StringView id = {.ptr = ptr, .len = len};
@@ -1247,12 +1246,10 @@ void typecheck(Context *ctx) {
 				}
 			} break;
 			case TokDo: {
-				append(&ctx->ct_tc.in_types, ctx->gpa, pointerOf(TypeU8));
-				append(&ctx->ct_tc.in_types, ctx->gpa, TypeU32);
-				u32 len; POP(len);
-				char* ptr; POP(ptr);
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
+				StringView str; POP(str);
 				Allocator tmp = initArena(); // TODO: init outside etc
-				Program new_tokens = lexAndParse(tmp, (StringView) {.ptr = ptr, .len = len});
+				Program new_tokens = lexAndParse(tmp, str);
 				insertArray(&ctx->p, ctx->gpa, i+1, new_tokens);
 				deinitArena(tmp);
 			} break;
@@ -1399,7 +1396,7 @@ void typecheck(Context *ctx) {
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
 			} break;
 			case TokDecl: {
-				assert(LAST(ctx->ct_ts) == TypeSymbol);
+				assert(LAST(ctx->ct_ts) == TypeString);
 				assert(ctx->ts.len > 0);
 				TypeIdx t = LAST(ctx->ts);
 				u32 len; POP(len);
@@ -1435,7 +1432,7 @@ void typecheck(Context *ctx) {
 			break;
 			case TokSymbol:
 				evalToken(ctx, i);
-				append(&ctx->ct_tc.out_types, ctx->gpa, TypeSymbol);
+				append(&ctx->ct_tc.out_types, ctx->gpa, TypeString);
 				ctx->p.items[i].kind = TokNop;
 			break;
 			case TokNumber: {
@@ -1461,23 +1458,21 @@ void typecheck(Context *ctx) {
 				append(&ctx->tc.out_types, ctx->gpa, pointerOf(TypeU8));
 			break;
 			case TokCode: {
-				const char *ptr = ctx->code.ptr + tok.pos + 2;
-				u32 len = tok.len - 4;
-				PUSH(ptr);
-				PUSH(len);
-				append(&ctx->ct_tc.out_types, ctx->gpa, pointerOf(TypeU8));
-				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
+				StringView str = {
+					.ptr = ctx->code.ptr + tok.pos + 2,
+					.len = tok.len - 4,
+				};
+				PUSH(str);
+				append(&ctx->ct_tc.out_types, ctx->gpa, TypeString);
 			} break;
 			case TokString:
-				append(&ctx->tc.out_types, ctx->gpa, pointerOf(TypeU8));
-				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
+				append(&ctx->tc.out_types, ctx->gpa, TypeString);
 			break;
 			case TokPrintI32:
 				assert(LAST(ctx->ts) == TypeI32);
 			break;
 			case TokPrint:
-				assert(isPointer(AT_REV(ctx->ts, 1)));
-				assert(AT_REV(ctx->ts, 0) == TypeU32);
+				assert(AT_REV(ctx->ts, 0) == TypeString);
 			break;
 
 			case TokVoid:
@@ -1526,7 +1521,7 @@ int main(int argc, char** argv) {
 		ctx.code = span(readFileContents(argv[1]));
 	}
 
-	for(u32 i = 0; i < TypeSymbol; ++i) append(&tl, leak, (Type) {.tag = i});
+	for(u32 i = 0; i <= TypeString; ++i) append(&tl, leak, (Type) {.tag = i});
 
 	ctx.p = lexAndParse(ctx.gpa, ctx.code);
 
