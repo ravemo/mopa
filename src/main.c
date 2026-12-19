@@ -333,10 +333,8 @@ typedef struct {
 	// sufficient.
 	// Could also totally store a 'next token index' so as to make it into
 	// an sparse array (that can only be accessed linearly, but whatever).
-	TypeIdxArray arg_types;
 	TypeIdxArray in_types;
 	TypeIdxArray out_types;
-	RangeArray arg_types_range;
 	RangeArray in_types_range;
 	RangeArray out_types_range;
 } TypecheckInfo;
@@ -1171,10 +1169,8 @@ void typecheck(Context *ctx) {
 		assert(ctx->stack_debug.len == ctx->ts.len);
 		Token tok = ctx->p.items[i];
 		// TODO: Maybe this signature (arg, in, out) should be in a struct?
-		u32 last_arg_len = ctx->tc.arg_types.len;
 		u32 last_in_len = ctx->tc.in_types.len;
 		u32 last_out_len = ctx->tc.out_types.len;
-		u32 last_ct_arg_len = ctx->ct_tc.arg_types.len;
 		u32 last_ct_in_len = ctx->ct_tc.in_types.len;
 		u32 last_ct_out_len = ctx->ct_tc.out_types.len;
 		// TODO: Create function for appending in_type while checking that the last
@@ -1478,10 +1474,8 @@ void typecheck(Context *ctx) {
 					// TODO: It would be possible to remove some types from tc.out_types itself
 					ctx->tc.out_types_range.items[j].end = ctx->tc.out_types_range.items[j].start;
 					ctx->tc.in_types_range.items[j].end = ctx->tc.in_types_range.items[j].start;
-					ctx->tc.arg_types_range.items[j].end = ctx->tc.arg_types_range.items[j].start;
 					ctx->ct_tc.out_types_range.items[j].end = ctx->ct_tc.out_types_range.items[j].start;
 					ctx->ct_tc.in_types_range.items[j].end = ctx->ct_tc.in_types_range.items[j].start;
-					ctx->ct_tc.arg_types_range.items[j].end = ctx->ct_tc.arg_types_range.items[j].start;
 					ctx->p.items[j].kind = TokNop;
 				}
 			break;
@@ -1545,10 +1539,8 @@ void typecheck(Context *ctx) {
 				append(&ctx->tc.out_types, ctx->gpa, TypeType);
 			break;
 		};
-		append(&ctx->tc.arg_types_range, ctx->gpa, (Range){last_arg_len, ctx->tc.arg_types.len});
 		append(&ctx->tc.in_types_range, ctx->gpa, (Range){last_in_len, ctx->tc.in_types.len});
 		append(&ctx->tc.out_types_range, ctx->gpa, (Range){last_out_len, ctx->tc.out_types.len});
-		append(&ctx->ct_tc.arg_types_range, ctx->gpa, (Range){last_ct_arg_len, ctx->ct_tc.arg_types.len});
 		append(&ctx->ct_tc.in_types_range, ctx->gpa, (Range){last_ct_in_len, ctx->ct_tc.in_types.len});
 		append(&ctx->ct_tc.out_types_range, ctx->gpa, (Range){last_ct_out_len, ctx->ct_tc.out_types.len});
 
