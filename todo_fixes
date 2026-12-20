@@ -1,2 +1,4 @@
->Fix bugs
+Fix bugs
+grep TODO
+>Nothing for now
 Fix ClearBackground ignoring color passed

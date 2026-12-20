@@ -18,7 +18,9 @@ test_file "tests/decl.mopa"
 test_file "tests/array.mopa"
 test_file "tests/extern.mopa"
 test_file "tests/extern_ffi.mopa"
+test_file "tests/extern_variadic.mopa"
 test_file "tests/struct.mopa"
 test_file "tests/construct.mopa"
+test_file "tests/macro1.mopa"
 
 

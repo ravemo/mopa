@@ -26,6 +26,7 @@ CREATE_TABLE_TOKENS(
 	c string,          NULL,         "\0", Tok\p0,
 	code,              NULL,         "\0", Tok\p0,
 
+	macro,             "\0",         "\0", Tok\p0,
 	decl,              "let",        "\0", Tok\p0,
 	fn,                "\0",         "\0", Tok\p0,
 	variadic fn,       "\s0",        "\0", Tok\p0,
@@ -95,7 +96,6 @@ CREATE_TABLE_TOKENS(
 	goto,             "\s0",         "\0", Tok\p0,
 	if,               "\s0",         "\0", Tok\p0,
 	else,             "\s0",         "\0", Tok\p0,
-	do,               "\s0",         "\0", Tok\p0,
 )
 
 const char* token_strings[] = TOKENS_string;
@@ -106,9 +106,39 @@ typedef struct {
 	u32 pos;
 	u32 len;
 } Token;
-typedef Array(Token) Program;
 
+typedef Array(Token) TokenArray;
+typedef struct {
+	// TODO: Make Program store array of TokenSlice instead, to make it obvious
+	// that we don't plan on reallocating them
+	Array(TokenArray) segments;
+} Program;
+typedef Array(u32) U32Array;
 
+usize getProgramLength(Program p) {
+	usize size = 0;
+	for(usize i = 0; i < p.segments.len; ++i)
+		size += p.segments.items[i].len;
+	return size;
+}
+void getProgramIndexAccess(Program p, usize idx, usize *segment_idx, usize *rel_idx) {
+	assert(p.segments.len > 0);
+	*rel_idx = idx;
+	*segment_idx = 0;
+	while(*rel_idx >= p.segments.items[*segment_idx].len) {
+		*rel_idx -= p.segments.items[*segment_idx].len;
+		++*segment_idx;
+		assert(*segment_idx < p.segments.len);
+	}
+}
+Token* tokenPtrAt(Program *p, usize idx) {
+	usize segment_idx, rel_idx;
+	getProgramIndexAccess(*p, idx, &segment_idx, &rel_idx);
+	assert(segment_idx < p->segments.len);
+	assert(rel_idx < p->segments.items[segment_idx].len);
+	return &p->segments.items[segment_idx].items[rel_idx];
+}
+Token tokenAt(Program p, usize idx) { return *tokenPtrAt(&p, idx); }
 typedef enum {
 	LogInfo,
 	LogWarn,
@@ -145,8 +175,8 @@ bool isBraceACodeBrace(StringView code, u32 pos) {
 	return pos < code.len-1 && code.ptr[pos+1] == '{';
 }
 
-Program lexAndParse(Allocator gpa, StringView code) {
-	Program p = {0};
+TokenArray lexAndParse(Allocator gpa, StringView code) {
+	TokenArray p = {0};
 
 	for(u32 i = 0; i < code.len; ++i) {
 		if(isspace(code.ptr[i])) continue;
@@ -283,6 +313,20 @@ skip_token_append:
 	return p;
 }
 
+void replaceTokenWithCode(Program *p, Allocator gpa, usize pc, StringView code) {
+	TokenArray new_tokens = lexAndParse(gpa, code);
+	usize segment_idx, rel_idx;
+	getProgramIndexAccess(*p, pc, &segment_idx, &rel_idx);
+	usize old_len = p->segments.items[segment_idx].len;
+	p->segments.items[segment_idx].len = rel_idx;
+	TokenArray other_half = {
+			.items = p->segments.items[segment_idx].ptr + rel_idx + 1,
+			.len = old_len - rel_idx - 1,
+	};
+	insert(&p->segments, gpa, segment_idx+1, new_tokens);
+	insert(&p->segments, gpa, segment_idx+2, other_half);
+}
+
 typedef struct {
 	u32 start;
 	u32 end;
@@ -390,13 +434,15 @@ typedef struct {
 	u32 pc;
 } Label;
 
-typedef Array(u32) U32Array;
-
 typedef struct {
 	StringView id;
 	U32Array ctd_indices;
 } PendingPatch;
 
+typedef struct {
+	StringView name;
+	StringView code;
+} Macro;
 typedef struct {
 	Allocator gpa;
 	Program p;
@@ -424,6 +470,7 @@ typedef struct {
 	Array(Scope) scopes;
 	Array(Label) labels;
 	Array(PendingPatch) pending_patches;
+	Array(Macro) macros;
 } Context;
 
 StringView getTokenString(Context *ctx, Token tok) {
@@ -649,7 +696,7 @@ void updateTypeStack(Context *ctx, TypeIdxArray *stack, TypecheckInfo info, Rang
 				info.out_types.items[found & ~TYPE_INFER_FLAG] = expected;
 				AT_REV(*stack, in_count-i-1) = expected;
 			} else {
-				Token tok = ctx->p.items[pc];
+				Token tok = tokenAt(ctx->p, pc);
 				logToken(LogError, tok, "Expected type `%s` at %dth position, found `%s`", getTypeString(expected), i, getTypeString(found));
 				printf("Current stack:\n");
 				for(u32 j = 0; j < stack->len; ++j) {
@@ -672,6 +719,9 @@ void updateTypeStack(Context *ctx, TypeIdxArray *stack, TypecheckInfo info, Rang
 	}
 }
 
+StringView dupeStringView(Allocator gpa, StringView sv) {
+	return (StringView){ .ptr = dupe(gpa, sv.len, sv.ptr), .len = sv.len };
+}
 void registerVariable(Context *ctx, const char *ptr, u32 len, TypeIdx t, u32 pc) {
 	void *value_ptr = allocT(ctx->gpa, u8, getTypeSize(t));
 	Variable var = {.name = (StringView){.ptr = ptr, .len = len}, .t = t, .value_ptr = value_ptr, .defined = false};
@@ -714,6 +764,14 @@ Variable* getVariablePtr(Context *ctx, StringView name) {
 		return &ctx->scopes.items[scope_idx].var;
 	}
 	return NULL;
+}
+Macro getMacro(Context *ctx, StringView name) {
+	for(usize i = 0; i < ctx->macros.len; ++i) {
+		Macro macro = ctx->macros.items[i];
+		if(!viewEql(macro.name, name)) continue;
+		return macro;
+	}
+	return (Macro){0};
 }
 Variable getVariable(Context *ctx, StringView name) {
 	for(u32 scope_idx = ctx->scopes.len-1; scope_idx != 0; scope_idx = ctx->scopes.items[scope_idx].parent) {
@@ -770,7 +828,7 @@ ffi_type *getFfiType(TypeIdx tidx) {
 
 // TODO: Rename this to evalToken
 u32 evalToken(Context *ctx, u32 pc) {
-	Token tok = ctx->p.items[pc];
+	Token tok = tokenAt(ctx->p, pc);
 	u32 new_pc = pc+1;
 	switch(tok.kind) {
 		default:
@@ -811,6 +869,7 @@ u32 evalToken(Context *ctx, u32 pc) {
 			if(doesStructRequiresAlignment(st)) todo();
 			// else do nothing, because things are already in stack as they should
 		} break;
+		case TokMacro: break;
 		case TokDecl: {
 			StringView variable_name = *getComptimeData(StringView, ctx, pc);
 			TypeIdx t = LAST(ctx->ts);
@@ -1184,8 +1243,8 @@ void assertEqualTypeStack(Context *ctx, u32 pc1, u32 pc2) {
 		}
 	}
 	
-	Token tok1 = ctx->p.items[pc1];
-	Token tok2 = ctx->p.items[pc2];
+	Token tok1 = tokenAt(ctx->p, pc1);
+	Token tok2 = tokenAt(ctx->p, pc2);
 
 	if(ts1.len < ts2.len) {
 		// TODO: Find more elegant way of printing partial type stack
@@ -1218,9 +1277,9 @@ void assertEqualTypeStack(Context *ctx, u32 pc1, u32 pc2) {
 
 // TODO: Make typecheckToken function
 void typecheck(Context *ctx) {
-	for(usize i = 0; i < ctx->p.len; ++i) {
+	for(usize i = 0; i < getProgramLength(ctx->p);) {
 		assert(ctx->stack_debug.len == ctx->ts.len);
-		Token tok = ctx->p.items[i];
+		Token tok = tokenAt(ctx->p, i);
 		// TODO: Maybe this signature (arg, in, out) should be in a struct?
 		u32 last_in_len = ctx->tc.in_types.len;
 		u32 last_out_len = ctx->tc.out_types.len;
@@ -1324,14 +1383,6 @@ void typecheck(Context *ctx) {
 					append(&ctx->tc.in_types, ctx->gpa, st.fields[j]);
 				}
 			} break;
-			case TokDo: {
-				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
-				StringView str; POP(str);
-				Allocator tmp = initArena(); // TODO: init outside etc
-				Program new_tokens = lexAndParse(tmp, str);
-				insertArray(&ctx->p, ctx->gpa, i+1, new_tokens);
-				deinitArena(tmp);
-			} break;
 			case TokStar: {
 				if(LAST(ctx->ts) == TypeType) {
 					append(&ctx->tc.in_types, ctx->gpa, TypeType);
@@ -1341,7 +1392,13 @@ void typecheck(Context *ctx) {
 				}
 			} break;
 			case TokWord: {
-				Variable var = getVariable(ctx, getTokenString(ctx, tok));
+				StringView token_string = getTokenString(ctx, tok);
+				Macro macro = getMacro(ctx, token_string);
+				if(macro.name.ptr) {
+					replaceTokenWithCode(&ctx->p, ctx->gpa, i, macro.code);
+					continue; // we don't want to increment i
+				}
+				Variable var = getVariable(ctx, token_string);
 				if(var.t == 0) {
 					logToken(LogError, tok, "Unrecognized word: %.*s", SVA(getTokenString(ctx, tok)));
 					logQuit();
@@ -1500,6 +1557,14 @@ void typecheck(Context *ctx) {
 				append(&ctx->tc.out_types, ctx->gpa, pointerOf(certain_type));
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
 			} break;
+			case TokMacro: {
+				assert(AT_REV(ctx->ct_ts, 1) == TypeString);
+				assert(AT_REV(ctx->ct_ts, 0) == TypeString);
+				StringView code; POP(code);
+				StringView name; POP(name);
+	// TODO: Don't dupe. Assume that the arguments passed have the correct lifetime
+				emplace(&ctx->macros, ctx->gpa, .name = dupeStringView(ctx->gpa, name), .code = dupeStringView(ctx->gpa, code));
+			} break;
 			case TokDecl: {
 				assert(LAST(ctx->ct_ts) == TypeString);
 				assert(ctx->ts.len > 0);
@@ -1529,13 +1594,15 @@ void typecheck(Context *ctx) {
 					ctx->tc.in_types_range.items[j].end = ctx->tc.in_types_range.items[j].start;
 					ctx->ct_tc.out_types_range.items[j].end = ctx->ct_tc.out_types_range.items[j].start;
 					ctx->ct_tc.in_types_range.items[j].end = ctx->ct_tc.in_types_range.items[j].start;
-					ctx->p.items[j].kind = TokNop;
+					tokenPtrAt(&ctx->p, j)->kind = TokNop;
 				}
 			break;
 			case TokSymbol:
+				// TODO: Don't eval, it is weird. Just move the runtime code to here and
+				// make runtime be a break.
 				evalToken(ctx, i);
 				append(&ctx->ct_tc.out_types, ctx->gpa, TypeString);
-				ctx->p.items[i].kind = TokNop;
+				tokenPtrAt(&ctx->p, i)->kind = TokNop;
 			break;
 			case TokNumber: {
 				TypeIdx t = TypeNone;
@@ -1599,6 +1666,7 @@ void typecheck(Context *ctx) {
 
 		updateTypeStack(ctx, &ctx->ts, ctx->tc, LAST(ctx->tc.in_types_range), LAST(ctx->tc.out_types_range), i);
 		updateTypeStack(ctx, &ctx->ct_ts, ctx->ct_tc, LAST(ctx->ct_tc.in_types_range), LAST(ctx->ct_tc.out_types_range), i);
+		++i;
 	}
 	ctx->stack_bot = ctx->stack; // TODO clear it properly
 	ctx->stack_debug.len = 0;
@@ -1614,7 +1682,7 @@ int main(int argc, char** argv) {
 		.stack_bot = malloc(1000000000), // 1 GB
 	};
 	ctx.stack = ctx.stack_bot;
-	append(&ctx.scopes, ctx.gpa, (Scope){0});
+	emplace(&ctx.scopes, ctx.gpa, 0);
 	if(argc <= 1) {
 		fprintf(stderr, "No source file provided.\n");
 		exit(1);
@@ -1624,7 +1692,7 @@ int main(int argc, char** argv) {
 
 	for(u32 i = 0; i <= TypeString; ++i) append(&tl, leak, (Type) {.tag = i});
 
-	ctx.p = lexAndParse(ctx.gpa, ctx.code);
+	append(&ctx.p.segments, ctx.gpa, lexAndParse(ctx.gpa, ctx.code));
 
 	// Load the library into the global scope
 	void *lib = dlopen("third_party/raylib/src/libraylib.so", RTLD_NOW | RTLD_GLOBAL);
@@ -1632,7 +1700,11 @@ int main(int argc, char** argv) {
 	typecheck(&ctx);
 	ctx.enable_runtime_ts_update = true;
 	usize pc = 0;
-	while(pc < ctx.p.len) pc = evalToken(&ctx, pc);
+	usize program_length = getProgramLength(ctx.p);
+	while(pc < program_length) {
+		assert(program_length == getProgramLength(ctx.p));
+		pc = evalToken(&ctx, pc);
+	}
 
 
 	return 0;

@@ -1,0 +1,3 @@
+`custom_macro {{ print_stack }} macro
+
+67_i32 68_i32 custom_macro

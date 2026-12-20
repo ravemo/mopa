@@ -8,7 +8,12 @@ Implement automated testing
 Remove print and print_i32 function, use print_stack instead
 Implement named struct fields
 Try to make a game in this language
->Make a proper while loop macro
+Implement preamble (goto, while, if-else, for)
+Make a proper while loop macro
+Implement `break that works with the stack-based loop
+Make while loop operate based on stack instead of named labels
+>Implement `exec
+Implement `macro
 Ensure that type stack of incoming jumps are the same
 Implement extern function with variadic argument
 @todo_fixes

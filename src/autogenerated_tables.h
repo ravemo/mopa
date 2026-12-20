@@ -11,6 +11,7 @@
 	NULL, \
 	NULL, \
 	NULL, \
+	"macro", \
 	"let", \
 	"fn", \
 	"variadic_fn", \
@@ -66,8 +67,7 @@
 	"jnz", \
 	"goto", \
 	"if", \
-	"else", \
-	"do" \
+	"else" \
 }
 #define TOKENS_desc \
 (const char*[TOKENS_ROW_COUNT]) { \
@@ -79,6 +79,7 @@
 	"string", \
 	"c string", \
 	"code", \
+	"macro", \
 	"decl", \
 	"fn", \
 	"variadic fn", \
@@ -134,8 +135,7 @@
 	"jnz", \
 	"goto", \
 	"if", \
-	"else", \
-	"do" \
+	"else" \
 }
 #define CREATE_TABLE_TOKENS(...) \
 typedef enum { \
@@ -147,6 +147,7 @@ typedef enum { \
 	TokString, \
 	TokCString, \
 	TokCode, \
+	TokMacro, \
 	TokDecl, \
 	TokFn, \
 	TokVariadicFn, \
@@ -202,8 +203,7 @@ typedef enum { \
 	TokJnz, \
 	TokGoto, \
 	TokIf, \
-	TokElse, \
-	TokDo \
+	TokElse \
 } TokenKind; \
 
 #define TYPES_ROW_COUNT 18
