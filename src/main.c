@@ -27,15 +27,16 @@ CREATE_TABLE_TOKENS(
 	code,              NULL,         "\0", Tok\p0,
 
 	macro,             "\0",         "\0", Tok\p0,
-	decl,              "let",        "\0", Tok\p0,
+	decl,              "let",        "\0", Tok\p0, // TODO: Turn into macro?
 	fn,                "\0",         "\0", Tok\p0,
-	variadic fn,       "\s0",        "\0", Tok\p0,
+	variadic fn,       "\s0",        "\0", Tok\p0, // TODO: Turn into macro
 	extern,            "\0",         "\0", Tok\p0,
 	type annotation,   ":",          "\0", Tok\p0,
 // -> operator: counts how many types of the previous type exists and pushes it to comptime.
 	right arrow,       "->",         "\0", Tok\p0,
 	ellipsis,          "...",        "\0", Tok\p0,
-	struct,            "struct",     "\0", Tok\p0,
+	struct,            "\0",         "\0", Tok\p0,
+	exec,              "\0",         "\0", Tok\p0,
 
 	// builtin types
 	// Should this really be here?
@@ -90,12 +91,12 @@ CREATE_TABLE_TOKENS(
 
 	// control flow
 	label,            "\s0",         "\0", Tok\p0,
-	get label,        "\s0",         "\0", Tok\p0,
-	set label,        "\s0",         "\0", Tok\p0,
+	get label,        "\s0",         "\0", Tok\p0, // TODO: Make stack-based
+	set label,        "\s0",         "\0", Tok\p0, // TODO: Make stack-based
 	jnz,              "\s0",         "\0", Tok\p0,
-	goto,             "\s0",         "\0", Tok\p0,
-	if,               "\s0",         "\0", Tok\p0,
-	else,             "\s0",         "\0", Tok\p0,
+	goto,             "\s0",         "\0", Tok\p0, // TODO: Turn into macro
+	if,               "\s0",         "\0", Tok\p0, // TODO: Turn into macro?
+	else,             "\s0",         "\0", Tok\p0, // TODO: Turn into macro?
 )
 
 const char* token_strings[] = TOKENS_string;
@@ -881,6 +882,7 @@ u32 evalToken(Context *ctx, u32 pc) {
 			if(doesStructRequiresAlignment(st)) todo();
 			// else do nothing, because things are already in stack as they should
 		} break;
+		case TokExec: assert(0); // this should never be executed
 		case TokMacro: break;
 		case TokDecl: {
 			StringView variable_name = *getComptimeData(StringView, ctx, pc);
@@ -1303,6 +1305,12 @@ void typecheck(Context *ctx) {
 			default:
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
+			break;
+			case TokExec:
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
+				StringView code; POP(code);
+				replaceTokenWithCode(&ctx->p, ctx->gpa, i, code);
+				continue; // we don't want to increment i
 			break;
 			case TokEllipsis:
 				append(&ctx->tc.out_types, ctx->gpa, TypeEllipsis);
