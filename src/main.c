@@ -30,6 +30,7 @@ CREATE_TABLE_TOKENS(
 	decl,              "let",        "\0", Tok\p0, // TODO: Turn into macro?
 	fn,                "\0",         "\0", Tok\p0,
 	variadic fn,       "\s0",        "\0", Tok\p0, // TODO: Turn into macro
+	body,              "\0",         "\0", Tok\p0,
 	extern,            "\0",         "\0", Tok\p0,
 	type annotation,   ":",          "\0", Tok\p0,
 // -> operator: counts how many types of the previous type exists and pushes it to comptime.
@@ -458,6 +459,11 @@ typedef struct {
 	StringView name;
 	StringView code;
 } Macro;
+
+typedef struct {
+	FnSignature signature;
+	StringView code;
+} Function;
 typedef struct {
 	Allocator gpa;
 	Program p;
@@ -486,6 +492,7 @@ typedef struct {
 	Array(Label) labels;
 	Array(PendingPatch) pending_patches;
 	Array(Macro) macros;
+	Array(Function) functions;
 } Context;
 
 StringView getTokenString(Context *ctx, Token tok) {
@@ -594,7 +601,8 @@ u32 getTypeSize(TypeIdx tidx) {
 			Type t = tl.items[tidx];
 			switch(t.tag) {
 				case TypePointer: return 8;
-				case TypeFunction: return 0;
+				case TypeFunction: return 4;
+				case TypeString: return 16;
 				case TypeStruct:
 					Struct st = t.Struct;
 					if(st.field_count == 0) return 0;
@@ -849,6 +857,10 @@ u32 evalToken(Context *ctx, u32 pc) {
 		default:
 			printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 			logQuit();
+		case TokBody:
+			u32 fn_idx = *getComptimeData(u32, ctx, pc);
+			PUSH(fn_idx);
+		break;
 		case TokNot: {
 			bool x; POP(x);
 			x = !x; PUSH(x);
@@ -918,6 +930,7 @@ u32 evalToken(Context *ctx, u32 pc) {
 				case TypeFunction: {
 					FnSignature sig = t.Function;
 					printf("Calling function %.*s\n", SVA(var.name));
+					// TODO: check its value ptr, and make it so that extern variables all have "0", with non-extern starting at 1.
 					Allocator tmp = initArena(); // BLOCK: Create an evalToken arena that is reset every call instead
 					Array(void*) avalues = {0};
 					Array(ffi_type*) arg_types = {0};
@@ -1119,13 +1132,7 @@ u32 evalToken(Context *ctx, u32 pc) {
 #undef PUSH_CASTED
 			}
 		} break;
-		case TokSymbol: {
-			StringView name = {
-				.ptr = ctx->code.ptr + tok.pos + 1,
-				.len = tok.len - 1,
-			};
-			PUSH(name);
-		} break;
+		case TokSymbol: break;
 		case TokCString: {
 			// TODO: pre-allocate all memory instead of appending in a loop
 			Array(char) unescaped_string = {0};
@@ -1291,6 +1298,11 @@ void assertEqualTypeStack(Context *ctx, u32 pc1, u32 pc2) {
 	popBump(bump_scope);
 }
 
+u32 registerFunction(Context *ctx, FnSignature s, StringView code) {
+	emplace(&ctx->functions, ctx->gpa, .signature = s, .code = code);
+	return ctx->functions.len - 1;
+}
+
 // TODO: Make typecheckToken function
 void typecheck(Context *ctx) {
 	for(usize i = 0; i < getProgramLength(ctx->p);) {
@@ -1308,12 +1320,23 @@ void typecheck(Context *ctx) {
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
 			break;
-			case TokExec:
+			case TokBody:
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeType);
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
+				append(&ctx->tc.out_types, ctx->gpa, TypeFunction);
+				StringView code; POP(code);
+				TypeIdx tidx; POP(tidx);
+				Type t = tl.items[tidx];
+				assert(t.tag == TypeFunction);
+				u32 fn_idx = registerFunction(ctx, t.Function, code);
+				addComptimeData(ctx, i, acreateV(ctx->gpa, fn_idx));
+			break;
+			case TokExec: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
 				StringView code; POP(code);
 				replaceTokenWithCode(&ctx->p, ctx->gpa, i, code);
 				continue; // we don't want to increment i
-			break;
+			} break;
 			case TokEllipsis:
 				append(&ctx->tc.out_types, ctx->gpa, TypeEllipsis);
 			break;
@@ -1615,7 +1638,7 @@ void typecheck(Context *ctx) {
 					.len = name.len,
 				}));
 			} break;
-			case TokTypeAnnotation:
+			case TokTypeAnnotation: {
 				u32 type_count = 1;
 				if(tok.len > 1)
 					type_count = ctx->code.ptr[tok.pos+1] - '0';
@@ -1637,13 +1660,14 @@ void typecheck(Context *ctx) {
 					ctx->ct_tc.in_types_range.items[j].end = ctx->ct_tc.in_types_range.items[j].start;
 					tokenPtrAt(&ctx->p, j)->kind = TokNop;
 				}
-			break;
+		 } break;
 			case TokSymbol:
-				// TODO: Don't eval, it is weird. Just move the runtime code to here and
-				// make runtime be a break.
-				evalToken(ctx, i);
 				append(&ctx->ct_tc.out_types, ctx->gpa, TypeString);
-				tokenPtrAt(&ctx->p, i)->kind = TokNop;
+				StringView name = {
+					.ptr = ctx->code.ptr + tok.pos + 1,
+					.len = tok.len - 1,
+				};
+				PUSH(name);
 			break;
 			case TokNumber: {
 				TypeIdx t = TypeNone;

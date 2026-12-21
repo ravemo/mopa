@@ -1,4 +1,4 @@
-`Color u8 u8 u8 u8 struct let :
+`Color u8 u8 u8 u8 struct let :0
 
 `RAYWHITE Color : 245 245 245 255 {} let
 `LIGHTGRAY Color : 200 200 200 255 {} let
