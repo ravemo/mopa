@@ -849,35 +849,35 @@ u32 evalToken(Context *ctx, u32 pc) {
 		default:
 			printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 			logQuit();
-			case TokNot: {
-				bool x; POP(x);
-				x = !x; PUSH(x);
-			} break;
-			case TokJnz: {
-				bool cond; POP(cond);
-				if(cond) {
-			case TokGoto: {
-				// TODO: We could store the index inside the comptime data of the goto as well.
-				new_pc = *getComptimeData(u32, ctx, pc) + 1;
-				U32Array *incoming_pcs = getComptimeData(U32Array, ctx, new_pc-1);
-				bool pushed_branch = false;
-				for(usize i = 0; i < incoming_pcs->len; ++i) {
-					if(incoming_pcs->items[i] != pc) continue;
-					u32 incoming_index = i; PUSH(incoming_index);
-					pushed_branch = true;
-					break;
-				}
-				assert(pushed_branch);
-			} break;
-				}
-			} break;
-			case TokPushPatchableLabel:
-			case TokGetLabel: break;
-			case TokPopPatchableLabel:
-			case TokSetLabel:
-			case TokLabel: {
-				u32 idx = 0; PUSH(idx);
-			} break;
+		case TokNot: {
+			bool x; POP(x);
+			x = !x; PUSH(x);
+		} break;
+		case TokJnz: {
+			bool cond; POP(cond);
+			if(cond) {
+		case TokGoto: {
+			// TODO: We could store the index inside the comptime data of the goto as well.
+			new_pc = *getComptimeData(u32, ctx, pc) + 1;
+			U32Array *incoming_pcs = getComptimeData(U32Array, ctx, new_pc-1);
+			bool pushed_branch = false;
+			for(usize i = 0; i < incoming_pcs->len; ++i) {
+				if(incoming_pcs->items[i] != pc) continue;
+				u32 incoming_index = i; PUSH(incoming_index);
+				pushed_branch = true;
+				break;
+			}
+			assert(pushed_branch);
+		} break;
+			}
+		} break;
+		case TokPushPatchableLabel:
+		case TokGetLabel: break;
+		case TokPopPatchableLabel:
+		case TokSetLabel:
+		case TokLabel: {
+			u32 idx = 0; PUSH(idx);
+		} break;
 		case TokConstructor: {
 			TypeIdx tidx = ctx->tc.out_types.items[ctx->tc.out_types_range.items[pc].start];
 			Type t = tl.items[tidx];
