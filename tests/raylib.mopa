@@ -18,7 +18,7 @@
 label // will always push pc to comptime and a incoming jump index at runtime
 	WindowShouldClose not
 	not
-	`end_loop get_label jnz // if WindowShouldClose == true, we skip to end_loop, otherwise we continue
+	push_patchable_label jnz // if WindowShouldClose == true, we skip to end_loop, otherwise we continue
 
 	BeginDrawing
 	RAYWHITE ClearBackground
@@ -26,7 +26,7 @@ label // will always push pc to comptime and a incoming jump index at runtime
 	EndDrawing
 	drop // we would need something in the body to get rid of the branch pushed by the pc
 	goto // will pop from pc pushed by `label`, we have to ensure the loop body doesn't create any CTV in total
-`end_loop set_label
+pop_patchable_label
 /*
 loop condition is false iff end_loop pushes 1
 How do we get rid of the loop condition here?

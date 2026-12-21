@@ -10,8 +10,8 @@ Implement named struct fields
 Try to make a game in this language
 Implement preamble (goto, while, if-else, for)
 Make a proper while loop macro
-Implement `break that works with the stack-based loop
->Make while loop operate based on stack instead of named labels
+>Implement `break that works with the stack-based loop
+Make while loop operate based on stack instead of named labels
 Implement `exec
 Implement `macro
 Ensure that type stack of incoming jumps are the same

@@ -90,13 +90,15 @@ CREATE_TABLE_TOKENS(
 	constructor,       "{}",         "\0", Tok\p0,
 
 	// control flow
-	label,            "\s0",         "\0", Tok\p0,
-	get label,        "\s0",         "\0", Tok\p0, // TODO: Make stack-based
-	set label,        "\s0",         "\0", Tok\p0, // TODO: Make stack-based
-	jnz,              "\s0",         "\0", Tok\p0,
-	goto,             "\s0",         "\0", Tok\p0, // TODO: Turn into macro
-	if,               "\s0",         "\0", Tok\p0, // TODO: Turn into macro?
-	else,             "\s0",         "\0", Tok\p0, // TODO: Turn into macro?
+	label,                  "\s0",   "\0", Tok\p0,
+	get label,              "\s0",   "\0", Tok\p0, // TODO: Turn into macro
+	set label,              "\s0",   "\0", Tok\p0, // TODO: Turn into macro
+	push patchable label,   "\s0",   "\0", Tok\p0,
+	pop patchable label,    "\s0",   "\0", Tok\p0,
+	jnz,                    "\s0",   "\0", Tok\p0,
+	goto,                   "\s0",   "\0", Tok\p0, // TODO: Turn into macro
+	if,                     "\s0",   "\0", Tok\p0, // TODO: Turn into macro?
+	else,                   "\s0",   "\0", Tok\p0, // TODO: Turn into macro?
 )
 
 const char* token_strings[] = TOKENS_string;
@@ -869,7 +871,9 @@ u32 evalToken(Context *ctx, u32 pc) {
 			} break;
 				}
 			} break;
+			case TokPushPatchableLabel:
 			case TokGetLabel: break;
+			case TokPopPatchableLabel:
 			case TokSetLabel:
 			case TokLabel: {
 				u32 idx = 0; PUSH(idx);
@@ -1143,9 +1147,8 @@ u32 evalToken(Context *ctx, u32 pc) {
 				char c = readEscapedChar(ctx->code.ptr + tok.pos + 1, &j, len);
 				append(&unescaped_string, ctx->gpa, c);
 			}
-			len = unescaped_string.len;
-			PUSH(unescaped_string.ptr);
-			PUSH(len);
+			StringView str = {.ptr = unescaped_string.ptr, .len = unescaped_string.len};
+			PUSH(str);
 		} break;
 		case TokCode: break;
 		case TokPrintI32: {
@@ -1154,10 +1157,9 @@ u32 evalToken(Context *ctx, u32 pc) {
 			PUSH(num);
 		} break;
 		case TokPrint: {
-			u32 len; POP(len);
-			char *ptr; POP(ptr);
-			printf("%.*s", len, ptr);
-			PUSH(ptr); PUSH(len);
+			StringView str; POP(str);
+			printf("%.*s", SVA(str));
+			PUSH(str);
 		} break;
 		case TokRightArrow:
 		case TokNop: break;
@@ -1338,9 +1340,7 @@ void typecheck(Context *ctx) {
 			case TokGetLabel: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
 				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
-				u32 len; POP(len);
-				char *ptr; POP(ptr);
-				StringView name = {.ptr = ptr, .len = len};
+				StringView name; POP(name);
 				bool found_label = false;
 				u32 pc;
 				for(u32 j = 0; j < ctx->labels.len; ++j) {
@@ -1355,11 +1355,15 @@ void typecheck(Context *ctx) {
 				}
 				PUSH(pc);
 			} break;
+			case TokPushPatchableLabel: {
+				append(&ctx->ct_tc.out_types, ctx->gpa, TypeU32);
+				u32 pc = PATCH_FLAG | ctx->pending_patches.len;
+				emplace(&ctx->pending_patches, ctx->gpa, 0);
+				PUSH(pc);
+			} break;
 			case TokSetLabel: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
-				u32 len; POP(len);
-				char *ptr; POP(ptr);
-				StringView id = {.ptr = ptr, .len = len};
+				StringView id; POP(id);
 				u32 pc = i;
 				U32Array *incoming_pcs = acreateZ(ctx->gpa, U32Array);
 				addComptimeData(ctx, i, incoming_pcs);
@@ -1381,6 +1385,20 @@ void typecheck(Context *ctx) {
 					break;
 				}
 				emplace(&ctx->labels, ctx->gpa, .name = id, .pc = pc);
+				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
+			} break;
+			case TokPopPatchableLabel: {
+				u32 pc = i;
+				U32Array *incoming_pcs = acreateZ(ctx->gpa, U32Array);
+				addComptimeData(ctx, i, incoming_pcs);
+				PendingPatch *patch = &ctx->pending_patches.items[--ctx->pending_patches.len];
+				for(usize k = 0; k < patch->ctd_indices.len; ++k) {
+					ComptimeData data = ctx->comptime_data.items[patch->ctd_indices.items[k]];
+					*(u32*)data.ptr = pc;
+					append(incoming_pcs, ctx->gpa, data.pc);
+					assertEqualTypeStack(ctx, pc, data.pc);
+				}
+				emplace(&ctx->labels, ctx->gpa, .pc = pc);
 				append(&ctx->tc.out_types, ctx->gpa, TypeU32);
 			} break;
 			case TokLabel: {
