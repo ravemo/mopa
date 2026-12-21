@@ -299,6 +299,18 @@ handle_default_case:
 					}
 				}
 				tok.kind = TokCString;
+			break;
+			case ':':
+				tok.kind = TokTypeAnnotation;
+				end = i+1;
+				if(i >= code.len-1) break;
+				if(!isdigit(code.ptr[i+1])) break;
+				++end;
+				if(i < code.len-2 && isdigit(code.ptr[i+2])) {
+					logChar(LogError, i+2, i+2, i+2, "Type annotation repeats only allowed in the range [0, 9].");
+					logQuit();
+				}
+			break;
 		}
 		tok.len = end-i;
 		if(tok.kind == TokNone) {
@@ -1578,10 +1590,13 @@ void typecheck(Context *ctx) {
 				}));
 			} break;
 			case TokTypeAnnotation:
+				u32 type_count = 1;
+				if(tok.len > 1)
+					type_count = ctx->code.ptr[tok.pos+1] - '0';
 				usize last_len = ctx->ct_tc.out_types.len;
 				usize last_ts_len = ctx->ts.len;
 				ctx->enable_runtime_ts_update = true;
-				u32 token_count = evalNTypes(ctx, 1, i, &ctx->ct_tc.out_types);
+				u32 token_count = evalNTypes(ctx, type_count, i, &ctx->ct_tc.out_types);
 				assert(ctx->stack_debug.len == ctx->ts.len);
 				ctx->enable_runtime_ts_update = false;
 				ctx->ts.len = last_ts_len;
