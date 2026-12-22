@@ -37,6 +37,7 @@ CREATE_TABLE_TOKENS(
 	ellipsis,          "...",        "\0", Tok\p0,
 	struct,            "\0",         "\0", Tok\p0,
 	exec,              "\0",         "\0", Tok\p0,
+	include,           "\0",         "\0", Tok\p0, // TODO: Turn into a macro maybe, since we can fopen and exec?
 
 	// builtin types
 	// Should this really be here?
@@ -460,6 +461,7 @@ typedef struct {
 } Macro;
 typedef struct {
 	Allocator gpa;
+	const char *cwd;
 	Program p;
 	StringView code;
 	u32 pos; // position in the code
@@ -1308,12 +1310,28 @@ void typecheck(Context *ctx) {
 				printf("Unhandled token of type `%s`\n", token_descs[tok.kind]);
 				assert(false);
 			break;
-			case TokExec:
+			case TokInclude: {
+				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
+				StringView path_sv; POP(path_sv);
+				// TODO: Figure way of doing this without any allocations (write it into stx)
+				Allocator tmp = initArena();
+				char *nc_include_path = allocPrintZ(tmp, "%.*s", SVA(path_sv));
+				char *include_path = realpath(nc_include_path, NULL);
+				char *outbuf = getBumpHead();
+				size_t getRelativePath(ctx->cwd, include_path, outbuf);
+				StringView code = span(readFileContents(tprint("%.*s", SVA(path))));
+				replaceTokenWithCode(&ctx->p, ctx->gpa, i, code);
+
+				free(include_path);
+				free(main_path);
+				deinitArena(tmp);
+			} break;
+			case TokExec: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
 				StringView code; POP(code);
 				replaceTokenWithCode(&ctx->p, ctx->gpa, i, code);
 				continue; // we don't want to increment i
-			break;
+			}
 			case TokEllipsis:
 				append(&ctx->tc.out_types, ctx->gpa, TypeEllipsis);
 			break;
@@ -1728,7 +1746,12 @@ int main(int argc, char** argv) {
 		fprintf(stderr, "No source file provided.\n");
 		exit(1);
 	} else {
-		ctx.code = span(readFileContents(argv[1]));
+		// let it leak
+		ctx.main_path = realpath(argv[1], NULL);
+		FOR_REVERSE(i, strlen(ctx.main_path)) {
+			if(ctx.main_path[i] == '/') end = i+1;
+		}
+		ctx.code = span(readFileContents(ctx.main_path));
 	}
 
 	for(u32 i = 0; i <= TypeString; ++i) append(&tl, leak, (Type) {.tag = i});
