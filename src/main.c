@@ -1203,6 +1203,10 @@ u32 evalNTypes(Context *ctx, u32 n, u32 pos, TypeIdxArray *out_types) {
 			FOR_REVERSE(j, max_pushable) {
 				assert(out_range.start + j < ctx->tc.out_types.len);
 				TypeIdx t = ctx->tc.out_types.items[out_range.start + j];
+				if(t & TYPE_INFER_FLAG) {
+					logToken(LogError, tokenAt(ctx->p, i), "Inferable type was supposed to be solved by now.");
+					logQuit();
+				}
 				assert(t < tl.len);
 				append(out_types, ctx->gpa, t);
 			}
@@ -1314,24 +1318,17 @@ void typecheck(Context *ctx) {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
 				StringView path_sv; POP(path_sv);
 				Allocator tmp = initArena();
-				char *nc_include_path = allocPrintZ(tmp, "%s%.*s", ctx->main_dir, SVA(path_sv));
-				char *include_path = allocT(tmp, char, PATH_MAX);
-				char *outbuf = allocT(tmp, char, PATH_MAX);
-				realpath(nc_include_path, include_path);
-				getRelativePath(include_path, ctx->main_dir, outbuf);
+				char *include_path = allocPrintZ(tmp, "%s%.*s", ctx->main_dir, SVA(path_sv));
 				// TODO: make readFileContents take allocator
-				StringView code = span(readFileContents(outbuf));
+				StringView code = span(readFileContents(include_path));
 				replaceTokenWithCode(&ctx->p, ctx->gpa, i, code);
-
-				free(include_path);
 				deinitArena(tmp);
-			} break;
+			} continue; // we don't want to increment i
 			case TokExec: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
 				StringView code; POP(code);
 				replaceTokenWithCode(&ctx->p, ctx->gpa, i, code);
-				continue; // we don't want to increment i
-			}
+			} continue; // we don't want to increment i
 			case TokEllipsis:
 				append(&ctx->tc.out_types, ctx->gpa, TypeEllipsis);
 			break;
