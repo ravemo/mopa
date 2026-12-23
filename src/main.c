@@ -461,7 +461,7 @@ typedef struct {
 } Macro;
 typedef struct {
 	Allocator gpa;
-	const char *cwd;
+	char *main_dir;
 	Program p;
 	StringView code;
 	u32 pos; // position in the code
@@ -1313,17 +1313,17 @@ void typecheck(Context *ctx) {
 			case TokInclude: {
 				append(&ctx->ct_tc.in_types, ctx->gpa, TypeString);
 				StringView path_sv; POP(path_sv);
-				// TODO: Figure way of doing this without any allocations (write it into stx)
 				Allocator tmp = initArena();
-				char *nc_include_path = allocPrintZ(tmp, "%.*s", SVA(path_sv));
-				char *include_path = realpath(nc_include_path, NULL);
-				char *outbuf = getBumpHead();
-				size_t getRelativePath(ctx->cwd, include_path, outbuf);
-				StringView code = span(readFileContents(tprint("%.*s", SVA(path))));
+				char *nc_include_path = allocPrintZ(tmp, "%s%.*s", ctx->main_dir, SVA(path_sv));
+				char *include_path = allocT(tmp, char, PATH_MAX);
+				char *outbuf = allocT(tmp, char, PATH_MAX);
+				realpath(nc_include_path, include_path);
+				getRelativePath(include_path, ctx->main_dir, outbuf);
+				// TODO: make readFileContents take allocator
+				StringView code = span(readFileContents(outbuf));
 				replaceTokenWithCode(&ctx->p, ctx->gpa, i, code);
 
 				free(include_path);
-				free(main_path);
 				deinitArena(tmp);
 			} break;
 			case TokExec: {
@@ -1747,11 +1747,13 @@ int main(int argc, char** argv) {
 		exit(1);
 	} else {
 		// let it leak
-		ctx.main_path = realpath(argv[1], NULL);
-		FOR_REVERSE(i, strlen(ctx.main_path)) {
-			if(ctx.main_path[i] == '/') end = i+1;
+		ctx.main_dir = realpath(argv[1], NULL);
+		FOR_REVERSE(i, strlen(ctx.main_dir)) {
+			if(ctx.main_dir[i] != '/') continue;
+			ctx.main_dir[i+1] = 0;
+			break;
 		}
-		ctx.code = span(readFileContents(ctx.main_path));
+		ctx.code = span(readFileContents(argv[1]));
 	}
 
 	for(u32 i = 0; i <= TypeString; ++i) append(&tl, leak, (Type) {.tag = i});
